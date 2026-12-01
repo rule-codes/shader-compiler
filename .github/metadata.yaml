@@ -1,0 +1,10 @@
+description: "Writes Swift shader kernels in Metal's shading language, from the WebAssembly they compile to."
+topics:
+  - compositions
+  - shader
+  - metal
+  - webassembly
+homepage: "https://rule.codes"
+readme:
+  family: E
+layer: compositions
