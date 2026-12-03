@@ -6,6 +6,7 @@ extension Shader.Compiler {
     ///     // institute shader: Picture Shader, Picture.Renderer.Metal.kernels, Metal && canImport(Metal)
     ///     // institute shader (WGSL): Picture Shader, Picture.Renderer.WebGPU.kernels
     ///
+    /// Its second line, `// swift-format-ignore-file`, keeps the formatter off it.
     /// the language when it is not Metal's, the target, the static constant the text is bound to, and the condition
     /// it is compiled under, if any. Metal's text is one string; WGSL's is a module for each kernel, by its name.
     public struct File: Sendable, Hashable {
@@ -41,6 +42,9 @@ extension Shader.Compiler.File {
 
 extension Shader.Compiler.File {
     private static let mark = "// institute shader"
+
+    /// The file is generated: swift-format leaves it as it is written.
+    private static let formatting = "// swift-format-ignore-file"
 
     /// What a file says it is made from, or nil when it is not a generated one.
     public init?(reading contents: String) {
@@ -93,6 +97,7 @@ extension Shader.Compiler.File {
         let module = path.first.map(String.init) ?? constant
         let label = language == .metal ? "" : " (\(language.rawValue))"
         var lines = [Self.mark + label + ": " + [target, constant, condition].compactMap { $0 }.joined(separator: ", ")]
+        lines.append(Self.formatting)
         if let condition { lines.append("#if \(condition)") }
         lines += ["\(indent)import \(module)", "", "\(indent)extension \(holder) {"]
         lines += ["\(indent)    /// The kernels of \(target) in \(language.name)."]

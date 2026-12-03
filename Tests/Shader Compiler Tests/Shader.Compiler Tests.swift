@@ -120,7 +120,11 @@ extension `Shader.Compiler Tests` {
         func `A generated file of WGSL says so, and carries each kernel's module by name`() {
             let file = Shader.Compiler.File(language: .wgsl, target: "Picture Shader", constant: "Picture.Renderer.WebGPU.kernels")
             let contents = file.contents(["b": "two\n", "a": "one\n"])
-            #expect(contents.hasPrefix("// institute shader (WGSL): Picture Shader, Picture.Renderer.WebGPU.kernels\n"))
+            #expect(
+                contents.hasPrefix(
+                    "// institute shader (WGSL): Picture Shader, Picture.Renderer.WebGPU.kernels\n// swift-format-ignore-file\n"
+                )
+            )
             #expect(Shader.Compiler.File(reading: contents) == file)
             #expect(contents.contains("    package static let kernels: [Swift.String: Swift.String] = [\n        \"a\": #\"\"\"\n            one\n"))
             #expect(contents.contains("\"\"\"#,\n        \"b\": #\"\"\"\n            two\n"))
