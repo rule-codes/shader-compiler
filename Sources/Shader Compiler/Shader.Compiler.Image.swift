@@ -1,5 +1,5 @@
 internal import Byte
-internal import Metal_Standard
+internal import Apple_Metal_Shading_Language
 internal import Shader
 internal import W3C_WebAssembly
 
@@ -43,5 +43,5 @@ extension Shader.Compiler {
 extension Shader.Compiler.Image {
     static let name = "shader_image"
 
-    var item: Metal.Source.Item { .constants(.uint, Self.name, words.map { .uint($0) }) }
+    var item: Apple.MSL.Source.Item { .constants(.uint, Self.name, words.map { .uint($0) }) }
 }

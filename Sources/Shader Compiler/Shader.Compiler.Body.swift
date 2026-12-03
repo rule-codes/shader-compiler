@@ -1,4 +1,4 @@
-internal import Metal_Standard
+internal import Apple_Metal_Shading_Language
 internal import Shader
 internal import W3C_WebAssembly
 
@@ -11,7 +11,7 @@ extension Shader.Compiler {
 
         struct Entry {
             var value: Value
-            var expression: Metal.Expression
+            var expression: Apple.MSL.Expression
         }
 
         struct Frame {
@@ -66,9 +66,9 @@ extension Shader.Compiler {
 extension Shader.Compiler.Body {
     typealias Error = Shader.Compiler.Error
 
-    static let target = Metal.Expression.name("target")
+    static let target = Apple.MSL.Expression.name("target")
 
-    mutating func function() throws(Error) -> Metal.Function {
+    mutating func function() throws(Error) -> Apple.MSL.Function {
         let place = index - module.imported.count
         guard module.functions.indices.contains(place), let signature = module.signature(of: index), signature.results.count < 2 else {
             throw .malformed(function: index)
@@ -76,8 +76,8 @@ extension Shader.Compiler.Body {
         let function = module.functions[place]
         locals = signature.parameters + function.locals
         results = signature.results
-        var parameters = [Metal.Function.Parameter(Shader.Compiler.Unit.stateKind, "s")]
-        var head: [Metal.Statement] = []
+        var parameters = [Apple.MSL.Function.Parameter(Shader.Compiler.Unit.stateKind, "s")]
+        var head: [Apple.MSL.Statement] = []
         for (number, value) in locals.enumerated() {
             let kind = try kind(value)
             if let access = numbering[index]?[number] {
@@ -89,7 +89,7 @@ extension Shader.Compiler.Body {
             }
         }
         frame = Self.frame(of: function.body)
-        var body: [Metal.Statement] = []
+        var body: [Apple.MSL.Statement] = []
         let ended = try write(function.body, into: &body)
         if !ended, let result = results.first {
             body.append(.return(try pop(result)))
@@ -105,7 +105,7 @@ extension Shader.Compiler.Body {
         )
     }
 
-    private static func returns(_ statement: Metal.Statement?) -> Bool {
+    private static func returns(_ statement: Apple.MSL.Statement?) -> Bool {
         if case .return? = statement { true } else { false }
     }
 
@@ -117,12 +117,12 @@ extension Shader.Compiler.Body {
         return 0
     }
 
-    func kind(_ value: Value) throws(Error) -> Metal.Kind {
+    func kind(_ value: Value) throws(Error) -> Apple.MSL.Kind {
         guard let kind = value.metal else { throw .value(value, function: index) }
         return kind
     }
 
-    static func zero(_ value: Value) -> Metal.Expression {
+    static func zero(_ value: Value) -> Apple.MSL.Expression {
         switch value {
         case .i64: .convert(.long, [.ulong(0)])
         case .f32: .float(0)
@@ -132,7 +132,7 @@ extension Shader.Compiler.Body {
 }
 
 extension Shader.Compiler.Body {
-    mutating func pop(_ value: Value? = nil) throws(Error) -> Metal.Expression {
+    mutating func pop(_ value: Value? = nil) throws(Error) -> Apple.MSL.Expression {
         guard let entry = stack.popLast(), value == nil || entry.value == value else { throw .malformed(function: index) }
         return entry.expression
     }
@@ -146,24 +146,24 @@ extension Shader.Compiler.Body {
     }
 
     /// Whether an expression is an address in the stack.
-    func stacked(_ expression: Metal.Expression) -> Bool {
+    func stacked(_ expression: Apple.MSL.Expression) -> Bool {
         if case .name(let name) = expression { stacked.contains(name) } else { false }
     }
 
     /// Puts an expression on the stack as it stands: a constant, or a name that does not change.
-    mutating func push(_ value: Value, _ expression: Metal.Expression) {
+    mutating func push(_ value: Value, _ expression: Apple.MSL.Expression) {
         stack.append(.init(value: value, expression: expression))
     }
 
     /// Works an expression out now, and puts the name of its value on the stack.
-    mutating func make(_ value: Value, _ expression: Metal.Expression, _ out: inout [Metal.Statement]) throws(Error) {
+    mutating func make(_ value: Value, _ expression: Apple.MSL.Expression, _ out: inout [Apple.MSL.Statement]) throws(Error) {
         made += 1
         out.append(.declare(try kind(value), "t\(made)", expression))
         push(value, .name("t\(made)"))
     }
 
     /// Keeps the values of locals that stand on the stack by name, before they may change or a block opens.
-    mutating func keep(local: Int? = nil, _ out: inout [Metal.Statement]) throws(Error) {
+    mutating func keep(local: Int? = nil, _ out: inout [Apple.MSL.Statement]) throws(Error) {
         for place in stack.indices {
             guard case .name(let name) = stack[place].expression, name.hasPrefix("l"), local.map({ name == "l\($0)" }) ?? true else { continue }
             made += 1
@@ -174,18 +174,18 @@ extension Shader.Compiler.Body {
     }
 
     /// Writes instructions and says whether what follows them is never reached.
-    mutating func write(_ instructions: [Instruction], into out: inout [Metal.Statement]) throws(Error) -> Bool {
+    mutating func write(_ instructions: [Instruction], into out: inout [Apple.MSL.Statement]) throws(Error) -> Bool {
         for instruction in instructions where try step(instruction, &out) { return true }
         return false
     }
 
     /// Writes one instruction and says whether what follows it is never reached.
-    private mutating func step(_ instruction: Instruction, _ out: inout [Metal.Statement]) throws(Error) -> Bool {
+    private mutating func step(_ instruction: Instruction, _ out: inout [Apple.MSL.Statement]) throws(Error) -> Bool {
         switch instruction {
         case .block(let block, let body): return try open(block, body, &out) { unit, out throws(Error) in try unit.write(body, into: &out) }
         case .loop(let block, let body): return try open(block, body, loop: true, &out) { unit, out throws(Error) in try unit.write(body, into: &out) }
         case .if(let block, let then, let otherwise):
-            let condition = Metal.Expression.binary(try pop(.i32), .unequal, .uint(0))
+            let condition = Apple.MSL.Expression.binary(try pop(.i32), .unequal, .uint(0))
             return try open(block, then + otherwise, &out) { unit, out throws(Error) in
                 try unit.choose(condition, then: then, otherwise: otherwise, &out)
             }
@@ -194,14 +194,14 @@ extension Shader.Compiler.Body {
             return true
         case .brIf(let label):
             let condition = try pop(.i32)
-            var taken: [Metal.Statement] = []
+            var taken: [Apple.MSL.Statement] = []
             try branch(label, &taken)
             out.append(.if(.binary(condition, .unequal, .uint(0)), taken))
             return false
         case .brTable(let labels, let otherwise):
             let chosen = try pop(.i32)
             for (number, label) in labels.enumerated() {
-                var taken: [Metal.Statement] = []
+                var taken: [Apple.MSL.Statement] = []
                 try branch(label, &taken)
                 out.append(.if(.binary(chosen, .equal, .uint(UInt32(number))), taken))
             }
@@ -220,19 +220,19 @@ extension Shader.Compiler.Body {
     }
 
     private mutating func choose(
-        _ condition: Metal.Expression,
+        _ condition: Apple.MSL.Expression,
         then: [Instruction],
         otherwise: [Instruction],
-        _ out: inout [Metal.Statement]
+        _ out: inout [Apple.MSL.Statement]
     ) throws(Error) -> Bool {
         let height = stack.count
         let known = (fixed, stacked)
-        var first: [Metal.Statement] = []
+        var first: [Apple.MSL.Statement] = []
         let firstEnds = try write(then, into: &first)
         if !firstEnds { try give(&first) }
         stack.removeLast(stack.count - height)
         (fixed, stacked) = known
-        var second: [Metal.Statement] = []
+        var second: [Apple.MSL.Statement] = []
         let secondEnds = try write(otherwise, into: &second)
         if !secondEnds { try give(&second) }
         stack.removeLast(stack.count - height)
@@ -241,7 +241,7 @@ extension Shader.Compiler.Body {
     }
 
     /// Hands the innermost block's result over.
-    private mutating func give(_ out: inout [Metal.Statement]) throws(Error) {
+    private mutating func give(_ out: inout [Apple.MSL.Statement]) throws(Error) {
         guard let result = frames.last?.result else { return }
         out.append(.assign(.name(result.name), try pop(result.value)))
     }
@@ -250,8 +250,8 @@ extension Shader.Compiler.Body {
         _ block: Instruction.Block,
         _ inside: [Instruction],
         loop: Bool = false,
-        _ out: inout [Metal.Statement],
-        _ body: (inout Self, inout [Metal.Statement]) throws(Error) -> Bool
+        _ out: inout [Apple.MSL.Statement],
+        _ body: (inout Self, inout [Apple.MSL.Statement]) throws(Error) -> Bool
     ) throws(Error) -> Bool {
         try keep(&out)
         let changed = inside.assigned
@@ -272,7 +272,7 @@ extension Shader.Compiler.Body {
         let id = blocks
         frames.append(.init(loop: loop, id: id, result: result))
         let height = stack.count
-        var inner: [Metal.Statement] = []
+        var inner: [Apple.MSL.Statement] = []
         let ended = try body(&self, &inner)
         if !ended { try give(&inner) }
         stack.removeLast(stack.count - height)
@@ -288,7 +288,7 @@ extension Shader.Compiler.Body {
         }
         // A branch to a block further out goes on from here.
         if let around = frames.last, frames.contains(where: \.named) {
-            let goes: [Metal.Statement] =
+            let goes: [Apple.MSL.Statement] =
                 around.loop && around.named
                 ? [.if(.binary(Self.target, .equal, .uint(around.id)), [.assign(Self.target, .uint(0)), .continue]), .break]
                 : [.break]
@@ -300,7 +300,7 @@ extension Shader.Compiler.Body {
     }
 
     /// Leaves for a label.
-    private mutating func branch(_ label: Int, _ out: inout [Metal.Statement]) throws(Error) {
+    private mutating func branch(_ label: Int, _ out: inout [Apple.MSL.Statement]) throws(Error) {
         guard label <= frames.count else { throw .malformed(function: index) }
         if label == frames.count {
             guard let result = results.first else {

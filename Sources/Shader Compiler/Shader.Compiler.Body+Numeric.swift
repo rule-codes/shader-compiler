@@ -1,4 +1,4 @@
-internal import Metal_Standard
+internal import Apple_Metal_Shading_Language
 internal import Shader
 internal import W3C_WebAssembly
 
@@ -6,22 +6,22 @@ extension Shader.Compiler.Body {
     /// An integer operation's width and its types.
     private struct Width {
         var value: Value
-        var signed: Metal.Kind
-        var unsigned: Metal.Kind
+        var signed: Apple.MSL.Kind
+        var unsigned: Apple.MSL.Kind
         var mask: UInt32
 
         static let narrow = Self(value: .i32, signed: .int, unsigned: .uint, mask: 31)
         static let wide = Self(value: .i64, signed: .long, unsigned: .ulong, mask: 63)
     }
 
-    private mutating func integer(_ width: Width, _ sign: Metal.Expression.Binary, _ out: inout [Metal.Statement]) throws(Error) {
+    private mutating func integer(_ width: Width, _ sign: Apple.MSL.Expression.Binary, _ out: inout [Apple.MSL.Statement]) throws(Error) {
         let second = try pop(width.value)
         let first = try pop(width.value)
         if let a = Self.number(first), let b = Self.number(second), let whole = Self.worked(a, sign, b) {
             push(.i32, .convert(.int, [.uint(UInt32(bitPattern: whole))]))
             return
         }
-        let worked = Metal.Expression.binary(Self.unsigned(first, width.unsigned), sign, Self.unsigned(second, width.unsigned))
+        let worked = Apple.MSL.Expression.binary(Self.unsigned(first, width.unsigned), sign, Self.unsigned(second, width.unsigned))
         let address =
             stacked(first) != stacked(second) && (sign == .plus || sign == .minus || (sign == .or && (Self.number(first) ?? Self.number(second)) != nil))
         try make(width.value, .convert(width.signed, [worked]), &out)
@@ -29,7 +29,7 @@ extension Shader.Compiler.Body {
     }
 
     /// What two constants give.
-    private static func worked(_ first: Int32, _ sign: Metal.Expression.Binary, _ second: Int32) -> Int32? {
+    private static func worked(_ first: Int32, _ sign: Apple.MSL.Expression.Binary, _ second: Int32) -> Int32? {
         switch sign {
         case .plus: first &+ second
         case .minus: first &- second
@@ -41,7 +41,7 @@ extension Shader.Compiler.Body {
     }
 
     /// An expression as a type: a constant as that type's, and one that has the type as it stands.
-    private static func unsigned(_ expression: Metal.Expression, _ kind: Metal.Kind) -> Metal.Expression {
+    private static func unsigned(_ expression: Apple.MSL.Expression, _ kind: Apple.MSL.Kind) -> Apple.MSL.Expression {
         switch (kind, expression) {
         case (.uint, .convert(.int, let values)), (.ulong, .convert(.long, let values)):
             switch values.first {
@@ -55,7 +55,7 @@ extension Shader.Compiler.Body {
     }
 
     /// A shift's count within the width.
-    private static func count(_ expression: Metal.Expression, _ mask: UInt32) -> Metal.Expression {
+    private static func count(_ expression: Apple.MSL.Expression, _ mask: UInt32) -> Apple.MSL.Expression {
         guard case .convert(_, let values) = expression, values.count == 1 else {
             return .binary(.convert(.uint, [expression]), .and, .uint(mask))
         }
@@ -66,51 +66,51 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private mutating func signed(_ width: Width, _ sign: Metal.Expression.Binary, _ out: inout [Metal.Statement]) throws(Error) {
+    private mutating func signed(_ width: Width, _ sign: Apple.MSL.Expression.Binary, _ out: inout [Apple.MSL.Statement]) throws(Error) {
         let second = try pop(width.value)
         try make(width.value, .binary(try pop(width.value), sign, second), &out)
     }
 
     private mutating func compare(
         _ value: Value,
-        as kind: Metal.Kind,
-        _ sign: Metal.Expression.Binary,
-        _ out: inout [Metal.Statement]
+        as kind: Apple.MSL.Kind,
+        _ sign: Apple.MSL.Expression.Binary,
+        _ out: inout [Apple.MSL.Statement]
     ) throws(Error) {
         let second = try pop(value)
         let first = try pop(value)
-        let compared = Metal.Expression.binary(Self.unsigned(first, kind), sign, Self.unsigned(second, kind))
+        let compared = Apple.MSL.Expression.binary(Self.unsigned(first, kind), sign, Self.unsigned(second, kind))
         try make(.i32, .convert(.int, [compared]), &out)
     }
 
-    private mutating func shift(_ width: Width, _ sign: Metal.Expression.Binary, as kind: Metal.Kind, _ out: inout [Metal.Statement]) throws(Error) {
+    private mutating func shift(_ width: Width, _ sign: Apple.MSL.Expression.Binary, as kind: Apple.MSL.Kind, _ out: inout [Apple.MSL.Statement]) throws(Error) {
         let count = Self.count(try pop(width.value), width.mask)
         let value = try pop(width.value)
         try make(width.value, .convert(width.signed, [.binary(.convert(kind, [value]), sign, count)]), &out)
     }
 
-    private mutating func rotate(_ width: Width, right: Bool, _ out: inout [Metal.Statement]) throws(Error) {
-        let count = Metal.Expression.convert(width.unsigned, [try pop(width.value)])
-        let value = Metal.Expression.convert(width.unsigned, [try pop(width.value)])
-        let turned = Metal.Expression.call("rotate", [value, right ? .unary(.minus, count) : count])
+    private mutating func rotate(_ width: Width, right: Bool, _ out: inout [Apple.MSL.Statement]) throws(Error) {
+        let count = Apple.MSL.Expression.convert(width.unsigned, [try pop(width.value)])
+        let value = Apple.MSL.Expression.convert(width.unsigned, [try pop(width.value)])
+        let turned = Apple.MSL.Expression.call("rotate", [value, right ? .unary(.minus, count) : count])
         try make(width.value, .convert(width.signed, [turned]), &out)
     }
 
     private mutating func unary(
         _ from: Value,
         _ to: Value,
-        _ out: inout [Metal.Statement],
-        _ worked: (Metal.Expression) -> Metal.Expression
+        _ out: inout [Apple.MSL.Statement],
+        _ worked: (Apple.MSL.Expression) -> Apple.MSL.Expression
     ) throws(Error) {
         try make(to, worked(try pop(from)), &out)
     }
 
-    private mutating func floating(_ out: inout [Metal.Statement], _ worked: (Metal.Expression, Metal.Expression) -> Metal.Expression) throws(Error) {
+    private mutating func floating(_ out: inout [Apple.MSL.Statement], _ worked: (Apple.MSL.Expression, Apple.MSL.Expression) -> Apple.MSL.Expression) throws(Error) {
         let second = try pop(.f32)
         try make(.f32, worked(try pop(.f32), second), &out)
     }
 
-    mutating func numeric(_ numeric: Instruction.Numeric, _ out: inout [Metal.Statement]) throws(Error) {
+    mutating func numeric(_ numeric: Instruction.Numeric, _ out: inout [Apple.MSL.Statement]) throws(Error) {
         switch numeric {
         case .i32Eqz, .i32Eq, .i32Ne, .i32LtS, .i32LtU, .i32GtS, .i32GtU, .i32LeS, .i32LeU, .i32GeS, .i32GeU,
             .i64Eqz, .i64Eq, .i64Ne, .i64LtS, .i64LtU, .i64GtS, .i64GtU, .i64LeS, .i64LeU, .i64GeS, .i64GeU,
@@ -144,15 +144,15 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private mutating func comparison(_ numeric: Instruction.Numeric, _ out: inout [Metal.Statement]) throws(Error) {
-        let signs: [Metal.Expression.Binary] = [.equal, .unequal, .less, .less, .greater, .greater, .atMost, .atMost, .atLeast, .atLeast]
+    private mutating func comparison(_ numeric: Instruction.Numeric, _ out: inout [Apple.MSL.Statement]) throws(Error) {
+        let signs: [Apple.MSL.Expression.Binary] = [.equal, .unequal, .less, .less, .greater, .greater, .atMost, .atMost, .atLeast, .atLeast]
         switch numeric {
         case .i32Eqz: try unary(.i32, .i32, &out) { .convert(.int, [.binary($0, .equal, .uint(0))]) }
         case .i64Eqz: try unary(.i64, .i32, &out) { .convert(.int, [.binary($0, .equal, .ulong(0))]) }
         default:
             let byte = numeric.rawValue
             if byte >= Instruction.Numeric.f32Eq.rawValue {
-                let floats: [Metal.Expression.Binary] = [.equal, .unequal, .less, .greater, .atMost, .atLeast]
+                let floats: [Apple.MSL.Expression.Binary] = [.equal, .unequal, .less, .greater, .atMost, .atLeast]
                 try compare(.f32, as: .float, floats[Int(byte - Instruction.Numeric.f32Eq.rawValue)], &out)
             } else {
                 let wide = byte > Instruction.Numeric.i64Eqz.rawValue
@@ -164,8 +164,8 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private mutating func arithmetic(_ place: UInt8, _ width: Width, _ out: inout [Metal.Statement]) throws(Error) {
-        func counted(_ name: String) -> (Metal.Expression) -> Metal.Expression {
+    private mutating func arithmetic(_ place: UInt8, _ width: Width, _ out: inout [Apple.MSL.Statement]) throws(Error) {
+        func counted(_ name: String) -> (Apple.MSL.Expression) -> Apple.MSL.Expression {
             { .convert(width.signed, [.call(name, [.convert(width.unsigned, [$0])])]) }
         }
         switch place {
@@ -190,8 +190,8 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private mutating func conversion(_ numeric: Instruction.Numeric, _ out: inout [Metal.Statement]) throws(Error) {
-        func through(_ kinds: Metal.Kind...) -> (Metal.Expression) -> Metal.Expression {
+    private mutating func conversion(_ numeric: Instruction.Numeric, _ out: inout [Apple.MSL.Statement]) throws(Error) {
+        func through(_ kinds: Apple.MSL.Kind...) -> (Apple.MSL.Expression) -> Apple.MSL.Expression {
             { kinds.reduce($0) { .convert($1, [$0]) } }
         }
         switch numeric {

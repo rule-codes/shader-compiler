@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "Shader Compiler", targets: ["Shader Compiler"])],
     dependencies: [
         .package(url: "https://github.com/rule-codes/shader", branch: "main"),
-        .package(url: "https://github.com/rule-codes/metal-standard", branch: "main"),
+        .package(url: "https://github.com/rule-codes/apple-metal-shading-language", branch: "main"),
         .package(url: "https://github.com/rule-codes/w3c-webassembly", branch: "main"),
         .package(url: "https://github.com/rule-codes/w3c-wgsl", branch: "main"),
         .package(url: "https://github.com/rule-codes/binary", branch: "main"),
@@ -17,7 +17,7 @@ let package = Package(
         .target(
             name: "Shader Compiler",
             dependencies: [
-                .product(name: "Metal Standard", package: "metal-standard"),
+                .product(name: "Apple Metal Shading Language", package: "apple-metal-shading-language"),
                 .product(name: "Shader", package: "shader"),
                 .product(name: "W3C WebAssembly", package: "w3c-webassembly"),
                 .product(name: "W3C WGSL", package: "w3c-wgsl"),

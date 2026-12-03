@@ -1,4 +1,4 @@
-public import Metal_Standard
+public import Apple_Metal_Shading_Language
 public import Shader
 public import W3C_WebAssembly
 public import W3C_WGSL
@@ -10,7 +10,7 @@ extension Shader {
 
 extension Shader.Compiler {
     /// The module's entries in Metal's shading language, with every function they reach.
-    public static func metal(_ module: W3C.WebAssembly.Module) throws(Error) -> Metal.Source {
+    public static func metal(_ module: W3C.WebAssembly.Module) throws(Error) -> Apple.MSL.Source {
         var unit = Unit(module: module, entries: try Entry.entries(of: module))
         return try unit.source()
     }
