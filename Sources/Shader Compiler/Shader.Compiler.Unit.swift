@@ -1,5 +1,5 @@
-internal import Byte
 internal import Apple_Metal_Shading_Language
+internal import Byte
 internal import Shader
 internal import W3C_WebAssembly
 

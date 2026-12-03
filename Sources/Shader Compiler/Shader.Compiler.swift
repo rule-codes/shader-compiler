@@ -1,7 +1,7 @@
 public import Apple_Metal_Shading_Language
 public import Shader
-public import W3C_WebAssembly
 public import W3C_WGSL
+public import W3C_WebAssembly
 
 extension Shader {
     /// Writes a module of kernels in a GPU's language.
