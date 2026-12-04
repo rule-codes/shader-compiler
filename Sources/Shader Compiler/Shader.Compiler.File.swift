@@ -3,8 +3,8 @@ public import Shader
 extension Shader.Compiler {
     /// A generated Swift file that carries kernels' text, and says in its first line what it is made from:
     ///
-    ///     // institute shader: Picture Shader, Picture.Renderer.Metal.kernels, Metal && canImport(Metal)
-    ///     // institute shader (WGSL): Picture Shader, Picture.Renderer.WebGPU.kernels
+    ///     // rule shader: Picture Shader, Picture.Renderer.Metal.kernels, Metal && canImport(Metal)
+    ///     // rule shader (WGSL): Picture Shader, Picture.Renderer.WebGPU.kernels
     ///
     /// Its second line, `// swift-format-ignore-file`, keeps the formatter off it.
     /// the language when it is not Metal's, the target, the static constant the text is bound to, and the condition
@@ -25,7 +25,7 @@ extension Shader.Compiler {
 }
 
 extension Shader.Compiler.File {
-    private static let mark = "// institute shader"
+    private static let mark = "// rule shader"
 
     /// The file is generated: swift-format leaves it as it is written.
     private static let formatting = "// swift-format-ignore-file"

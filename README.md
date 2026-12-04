@@ -1,6 +1,6 @@
 # shader-compiler
 
-Use this package to turn kernels written with swift-shader into a GPU's language, from the WebAssembly module Swift compiles them to. Start from `Shader.Compiler.metal(_:)` for Metal's shading language, `Shader.Compiler.wgsl(_:)` for WGSL, the browser's, and `Shader.Compiler.File` for the generated Swift file that carries the text. It does not run the Swift compiler: the `institute shader` command does, and hands the module here.
+Use this package to turn kernels written with swift-shader into a GPU's language, from the WebAssembly module Swift compiles them to. Start from `Shader.Compiler.metal(_:)` for Metal's shading language, `Shader.Compiler.wgsl(_:)` for WGSL, the browser's, and `Shader.Compiler.File` for the generated Swift file that carries the text. It does not run the Swift compiler: the `rule shader` command does, and hands the module here.
 
 ## Laws
 
