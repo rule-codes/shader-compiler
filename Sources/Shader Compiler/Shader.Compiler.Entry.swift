@@ -4,13 +4,6 @@ internal import W3C_WebAssembly
 extension Shader.Compiler {
     /// An exported function the text must offer.
     struct Entry {
-        enum Kind {
-            case kernel
-            case function
-            case vertex
-            case fragment
-        }
-
         var kind: Kind
         var name: String
         var index: Int
@@ -55,15 +48,4 @@ extension Shader.Compiler.Entry {
 
     /// Whether the entry is a stage that draws.
     var draws: Bool { kind == .vertex || kind == .fragment }
-}
-
-extension Shader.Compiler.Entry.Kind {
-    var order: Int {
-        switch self {
-        case .kernel: 0
-        case .function: 1
-        case .vertex: 2
-        case .fragment: 3
-        }
-    }
 }

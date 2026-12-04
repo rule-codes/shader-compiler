@@ -7,9 +7,11 @@ extension [W3C.WebAssembly.Instruction] {
             body(instruction)
             switch instruction {
             case .block(_, let inner), .loop(_, let inner): inner.each(body)
+
             case .if(_, let then, let otherwise):
                 then.each(body)
                 otherwise.each(body)
+
             default: break
             }
         }

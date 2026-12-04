@@ -28,44 +28,26 @@ extension Shader.Compiler {
         var calls: Set<Key> = []
         /// The helpers the function calls.
         var helpers: Set<Helper> = []
-
-        mutating func formUnion(_ other: Self) {
-            reads.formUnion(other.reads)
-            writes.formUnion(other.writes)
-            fixed.formUnion(other.fixed)
-            constants.formUnion(other.constants)
-            results.formUnion(other.results)
-            lanes = lanes || other.lanes
-            locals.merge(other.locals, uniquingKeysWith: max)
-            surface = surface || other.surface
-            textures.formUnion(other.textures)
-            stores.formUnion(other.stores)
-            samples = samples || other.samples
-            texel = texel || other.texel
-            position = position || other.position
-            handed.merge(other.handed) { first, _ in first }
-            taken.merge(other.taken) { first, _ in first }
-            helpers.formUnion(other.helpers)
-        }
     }
 }
 
-extension Shader.Compiler {
-    /// What is done with the memory a parameter numbers.
-    struct Access: Hashable {
-        var written = false
-    }
-}
-
-extension Shader.Compiler {
-    /// A function, and the buffers it reads from memory that only holds constants.
-    struct Key: Hashable, Comparable {
-        var index: Int
-        var constants: Set<Int32> = []
-
-        /// The function's name in the text.
-        var name: String { constants.sorted().reduce(into: "shader_\(index)") { $0 += "_\($1)" } }
-
-        static func < (first: Self, second: Self) -> Bool { first.name < second.name }
+extension Shader.Compiler.Use {
+    mutating func formUnion(_ other: Self) {
+        reads.formUnion(other.reads)
+        writes.formUnion(other.writes)
+        fixed.formUnion(other.fixed)
+        constants.formUnion(other.constants)
+        results.formUnion(other.results)
+        lanes = lanes || other.lanes
+        locals.merge(other.locals, uniquingKeysWith: max)
+        surface = surface || other.surface
+        textures.formUnion(other.textures)
+        stores.formUnion(other.stores)
+        samples = samples || other.samples
+        texel = texel || other.texel
+        position = position || other.position
+        handed.merge(other.handed) { first, _ in first }
+        taken.merge(other.taken) { first, _ in first }
+        helpers.formUnion(other.helpers)
     }
 }

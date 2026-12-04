@@ -12,12 +12,12 @@ extension Shader.Compiler {
         case storeByte = "shader_store_byte"
         case least = "shader_min"
         case most = "shader_max"
-
-        static func < (first: Self, second: Self) -> Bool { first.rawValue < second.rawValue }
     }
 }
 
 extension Shader.Compiler.Helper {
+    static func < (first: Self, second: Self) -> Bool { first.rawValue < second.rawValue }
+
     static let loading: Set<Self> = [.load, .loadByte, .storeByte]
 
     /// The helpers wanted and those they call, each after what it calls.
@@ -48,6 +48,7 @@ extension Shader.Compiler.Helper {
         switch self {
         case .loadStack: return inner(.uint, [state, address], [.return(stack)])
         case .storeStack: return inner(.void, [state, address, .init(.uint, "value")], [.assign(stack, value)])
+
         case .load:
             var body: [Apple.MSL.Statement] = []
             if memory.size > 0 { body.append(.if(inside, [.return(stack)])) }
@@ -58,17 +59,21 @@ extension Shader.Compiler.Helper {
                 body.append(.return(.conditional(inImage, .element(.name(Shader.Compiler.Image.name), place(memory.image.start)), .uint(0))))
             }
             return inner(.uint, [state, address], body)
+
         case .loadByte:
             let loaded = Apple.MSL.Expression.call(Self.load.rawValue, [s, word])
             return inner(.uint, [state, address], [.return(.binary(.binary(loaded, .right, shift), .and, .uint(255)))])
+
         case .store:
             let body: [Apple.MSL.Statement] = memory.size > 0 ? [.if(inside, [.assign(stack, value)])] : []
             return inner(.void, [state, address, .init(.uint, "value")], body)
+
         case .storeByte:
             let loaded = Apple.MSL.Expression.call(Self.load.rawValue, [s, word])
             let cleared = Apple.MSL.Expression.binary(loaded, .and, .unary(.complement, .binary(.uint(255), .left, shift)))
             let put = Apple.MSL.Expression.binary(cleared, .or, .binary(.binary(value, .and, .uint(255)), .left, shift))
             return inner(.void, [state, address, .init(.uint, "value")], [.evaluate(.call(Self.store.rawValue, [s, word, put]))])
+
         case .least, .most:
             let first = Apple.MSL.Expression.name("first")
             let second = Apple.MSL.Expression.name("second")

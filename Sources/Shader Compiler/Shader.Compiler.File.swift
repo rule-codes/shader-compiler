@@ -10,32 +10,16 @@ extension Shader.Compiler {
     /// the language when it is not Metal's, the target, the static constant the text is bound to, and the condition
     /// it is compiled under, if any. Metal's text is one string; WGSL's is a module for each kernel, by its name.
     public struct File: Sendable, Hashable {
-        public var language: Language
+        public var language: Shader.Compiler.Language
         public var target: String
         public var constant: String
         public var condition: String?
 
-        public init(language: Language = .metal, target: String, constant: String, condition: String? = nil) {
+        public init(language: Shader.Compiler.Language = .metal, target: String, constant: String, condition: String? = nil) {
             self.language = language
             self.target = target
             self.constant = constant
             self.condition = condition
-        }
-    }
-}
-
-extension Shader.Compiler.File {
-    /// A GPU's language a file carries kernels in.
-    public enum Language: String, Sendable, Hashable, CaseIterable {
-        case metal = "Metal"
-        case wgsl = "WGSL"
-
-        /// What the file's documentation calls it.
-        var name: String {
-            switch self {
-            case .metal: "Metal's shading language"
-            case .wgsl: "WGSL, each kernel a module of its own by its name"
-            }
         }
     }
 }
@@ -50,9 +34,9 @@ extension Shader.Compiler.File {
     public init?(reading contents: String) {
         guard let line = contents.split(separator: "\n", maxSplits: 1).first, line.hasPrefix(Self.mark) else { return nil }
         var rest = line.dropFirst(Self.mark.count)
-        var language = Language.metal
+        var language = Shader.Compiler.Language.metal
         if rest.hasPrefix(" (") {
-            guard let close = rest.firstIndex(of: ")"), let named = Language(rawValue: String(rest[rest.index(rest.startIndex, offsetBy: 2)..<close])) else {
+            guard let close = rest.firstIndex(of: ")"), let named = Shader.Compiler.Language(rawValue: String(rest[rest.index(rest.startIndex, offsetBy: 2)..<close])) else {
                 return nil
             }
             language = named

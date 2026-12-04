@@ -6,21 +6,6 @@ extension Shader.Compiler {
     /// A function being written: the stack of its values becomes names and constants, and its blocks become blocks
     /// left by `break`, with a number that says which of those around them a branch leaves.
     struct Body {
-        typealias Instruction = W3C.WebAssembly.Instruction
-        typealias Value = W3C.WebAssembly.Value
-
-        struct Entry {
-            var value: Value
-            var expression: Apple.MSL.Expression
-        }
-
-        struct Frame {
-            var loop: Bool
-            var id: UInt32
-            var result: (value: Value, name: String)?
-            /// Whether a branch from a block inside names this one.
-            var named = false
-        }
 
         let module: W3C.WebAssembly.Module
         let key: Shader.Compiler.Key
@@ -29,8 +14,8 @@ extension Shader.Compiler {
         let numbering: [Int: [Int: Shader.Compiler.Access]]
         /// Those of this one, as they are found.
         var numbered: [Int: Shader.Compiler.Access] = [:]
-        var locals: [Value] = []
-        var results: [Value] = []
+        var locals: [W3C.WebAssembly.Value] = []
+        var results: [W3C.WebAssembly.Value] = []
         var stack: [Entry] = []
         var frames: [Frame] = []
         var made = 0
@@ -47,8 +32,6 @@ extension Shader.Compiler {
         /// The names that hold an address in the stack here.
         var stacked: Set<String> = []
 
-        var index: Int { key.index }
-
         init(
             module: W3C.WebAssembly.Module,
             key: Shader.Compiler.Key,
@@ -64,11 +47,11 @@ extension Shader.Compiler {
 }
 
 extension Shader.Compiler.Body {
-    typealias Error = Shader.Compiler.Error
+    var index: Int { key.index }
 
     static let target = Apple.MSL.Expression.name("target")
 
-    mutating func function() throws(Error) -> Apple.MSL.Function {
+    mutating func function() throws(Shader.Compiler.Error) -> Apple.MSL.Function {
         let place = index - module.imported.count
         guard module.functions.indices.contains(place), let signature = module.signature(of: index), signature.results.count < 2 else {
             throw .malformed(function: index)
@@ -98,7 +81,7 @@ extension Shader.Compiler.Body {
         if branches { head.append(.declare(.uint, "target", .uint(0))) }
         return .init(
             role: .inlined,
-            result: try results.first.map { value throws(Error) in try kind(value) } ?? .void,
+            result: try results.first.map { value throws(Shader.Compiler.Error) in try kind(value) } ?? .void,
             name: key.name,
             parameters: parameters,
             body: head + body
@@ -110,19 +93,19 @@ extension Shader.Compiler.Body {
     }
 
     /// The bytes a function takes of the stack: the constant its first instructions take from the stack pointer.
-    private static func frame(of body: [Instruction]) -> Int {
+    private static func frame(of body: [W3C.WebAssembly.Instruction]) -> Int {
         for place in body.indices.dropLast(2) {
             if case .globalGet(0) = body[place], case .i32(let size) = body[place + 1], body[place + 2] == .numeric(.i32Sub) { return Int(size) }
         }
         return 0
     }
 
-    func kind(_ value: Value) throws(Error) -> Apple.MSL.Kind {
+    func kind(_ value: W3C.WebAssembly.Value) throws(Shader.Compiler.Error) -> Apple.MSL.Kind {
         guard let kind = value.metal else { throw .value(value, function: index) }
         return kind
     }
 
-    static func zero(_ value: Value) -> Apple.MSL.Expression {
+    static func zero(_ value: W3C.WebAssembly.Value) -> Apple.MSL.Expression {
         switch value {
         case .i64: .convert(.long, [.ulong(0)])
         case .f32: .float(0)
@@ -132,7 +115,7 @@ extension Shader.Compiler.Body {
 }
 
 extension Shader.Compiler.Body {
-    mutating func pop(_ value: Value? = nil) throws(Error) -> Apple.MSL.Expression {
+    mutating func pop(_ value: W3C.WebAssembly.Value? = nil) throws(Shader.Compiler.Error) -> Apple.MSL.Expression {
         guard let entry = stack.popLast(), value == nil || entry.value == value else { throw .malformed(function: index) }
         return entry.expression
     }
@@ -151,19 +134,19 @@ extension Shader.Compiler.Body {
     }
 
     /// Puts an expression on the stack as it stands: a constant, or a name that does not change.
-    mutating func push(_ value: Value, _ expression: Apple.MSL.Expression) {
+    mutating func push(_ value: W3C.WebAssembly.Value, _ expression: Apple.MSL.Expression) {
         stack.append(.init(value: value, expression: expression))
     }
 
     /// Works an expression out now, and puts the name of its value on the stack.
-    mutating func make(_ value: Value, _ expression: Apple.MSL.Expression, _ out: inout [Apple.MSL.Statement]) throws(Error) {
+    mutating func make(_ value: W3C.WebAssembly.Value, _ expression: Apple.MSL.Expression, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
         made += 1
         out.append(.declare(try kind(value), "t\(made)", expression))
         push(value, .name("t\(made)"))
     }
 
     /// Keeps the values of locals that stand on the stack by name, before they may change or a block opens.
-    mutating func keep(local: Int? = nil, _ out: inout [Apple.MSL.Statement]) throws(Error) {
+    mutating func keep(local: Int? = nil, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
         for place in stack.indices {
             guard case .name(let name) = stack[place].expression, name.hasPrefix("l"), local.map({ name == "l\($0)" }) ?? true else { continue }
             made += 1
@@ -174,30 +157,34 @@ extension Shader.Compiler.Body {
     }
 
     /// Writes instructions and says whether what follows them is never reached.
-    mutating func write(_ instructions: [Instruction], into out: inout [Apple.MSL.Statement]) throws(Error) -> Bool {
+    mutating func write(_ instructions: [W3C.WebAssembly.Instruction], into out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) -> Bool {
         for instruction in instructions where try step(instruction, &out) { return true }
         return false
     }
 
     /// Writes one instruction and says whether what follows it is never reached.
-    private mutating func step(_ instruction: Instruction, _ out: inout [Apple.MSL.Statement]) throws(Error) -> Bool {
+    private mutating func step(_ instruction: W3C.WebAssembly.Instruction, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) -> Bool {
         switch instruction {
-        case .block(let block, let body): return try open(block, body, &out) { unit, out throws(Error) in try unit.write(body, into: &out) }
-        case .loop(let block, let body): return try open(block, body, loop: true, &out) { unit, out throws(Error) in try unit.write(body, into: &out) }
+        case .block(let block, let body): return try open(block, body, &out) { unit, out throws(Shader.Compiler.Error) in try unit.write(body, into: &out) }
+        case .loop(let block, let body): return try open(block, body, loop: true, &out) { unit, out throws(Shader.Compiler.Error) in try unit.write(body, into: &out) }
+
         case .if(let block, let then, let otherwise):
             let condition = Apple.MSL.Expression.binary(try pop(.i32), .unequal, .uint(0))
-            return try open(block, then + otherwise, &out) { unit, out throws(Error) in
+            return try open(block, then + otherwise, &out) { unit, out throws(Shader.Compiler.Error) in
                 try unit.choose(condition, then: then, otherwise: otherwise, &out)
             }
+
         case .br(let label):
             try branch(label, &out)
             return true
+
         case .brIf(let label):
             let condition = try pop(.i32)
             var taken: [Apple.MSL.Statement] = []
             try branch(label, &taken)
             out.append(.if(.binary(condition, .unequal, .uint(0)), taken))
             return false
+
         case .brTable(let labels, let otherwise):
             let chosen = try pop(.i32)
             for (number, label) in labels.enumerated() {
@@ -207,12 +194,15 @@ extension Shader.Compiler.Body {
             }
             try branch(otherwise, &out)
             return true
+
         case .return:
             try branch(frames.count, &out)
             return true
+
         case .unreachable:
             out.append(.return(results.first.map(Self.zero)))
             return true
+
         default:
             try plain(instruction, &out)
             return false
@@ -221,10 +211,10 @@ extension Shader.Compiler.Body {
 
     private mutating func choose(
         _ condition: Apple.MSL.Expression,
-        then: [Instruction],
-        otherwise: [Instruction],
+        then: [W3C.WebAssembly.Instruction],
+        otherwise: [W3C.WebAssembly.Instruction],
         _ out: inout [Apple.MSL.Statement]
-    ) throws(Error) -> Bool {
+    ) throws(Shader.Compiler.Error) -> Bool {
         let height = stack.count
         let known = (fixed, stacked)
         var first: [Apple.MSL.Statement] = []
@@ -241,28 +231,30 @@ extension Shader.Compiler.Body {
     }
 
     /// Hands the innermost block's result over.
-    private mutating func give(_ out: inout [Apple.MSL.Statement]) throws(Error) {
+    private mutating func give(_ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
         guard let result = frames.last?.result else { return }
         out.append(.assign(.name(result.name), try pop(result.value)))
     }
 
     private mutating func open(
-        _ block: Instruction.Block,
-        _ inside: [Instruction],
+        _ block: W3C.WebAssembly.Instruction.Block,
+        _ inside: [W3C.WebAssembly.Instruction],
         loop: Bool = false,
         _ out: inout [Apple.MSL.Statement],
-        _ body: (inout Self, inout [Apple.MSL.Statement]) throws(Error) -> Bool
-    ) throws(Error) -> Bool {
+        _ body: (inout Self, inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) -> Bool
+    ) throws(Shader.Compiler.Error) -> Bool {
         try keep(&out)
         let changed = inside.assigned
         if loop { forget(changed) }
-        var result: (value: Value, name: String)?
+        var result: (value: W3C.WebAssembly.Value, name: String)?
         switch block {
         case .empty: break
+
         case .result(let value):
             made += 1
             result = (value, "t\(made)")
             out.append(.declare(try kind(value), "t\(made)", Self.zero(value)))
+
         case .type(let type):
             guard module.types.indices.contains(type), module.types[type].parameters.isEmpty, module.types[type].results.isEmpty else {
                 throw .block(function: index)
@@ -286,7 +278,7 @@ extension Shader.Compiler.Body {
         if frame.named, !loop {
             out.append(.if(.binary(Self.target, .equal, .uint(id)), [.assign(Self.target, .uint(0))]))
         }
-        // A branch to a block further out goes on from here.
+        // WHY: A branch to a block further out goes on from here.
         if let around = frames.last, frames.contains(where: \.named) {
             let goes: [Apple.MSL.Statement] =
                 around.loop && around.named
@@ -300,7 +292,7 @@ extension Shader.Compiler.Body {
     }
 
     /// Leaves for a label.
-    private mutating func branch(_ label: Int, _ out: inout [Apple.MSL.Statement]) throws(Error) {
+    private mutating func branch(_ label: Int, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
         guard label <= frames.count else { throw .malformed(function: index) }
         if label == frames.count {
             guard let result = results.first else {
@@ -311,7 +303,7 @@ extension Shader.Compiler.Body {
             out.append(.return(entry.expression))
             return
         }
-        let place = frames.count - 1 - label
+        let place = frames.endIndex - 1 - label
         if !frames[place].loop, let result = frames[place].result {
             guard let entry = stack.last, entry.value == result.value else { throw .malformed(function: index) }
             out.append(.assign(.name(result.name), entry.expression))
@@ -322,5 +314,651 @@ extension Shader.Compiler.Body {
             out.append(.assign(Self.target, .uint(frames[place].id)))
         }
         out.append(label == 0 && frames[place].loop ? .continue : .break)
+    }
+}
+
+extension Shader.Compiler.Body {
+    /// Writes an instruction that neither opens a block nor leaves one.
+    mutating func plain(_ instruction: W3C.WebAssembly.Instruction, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        switch instruction {
+        case .nop: break
+        case .drop: _ = try pop()
+
+        case .select, .selectOf:
+            let condition = try pop(.i32)
+            let second = try pop()
+            guard let value = stack.last?.value else { throw .malformed(function: index) }
+            let first = try pop()
+            let address = stacked(first) && stacked(second)
+            defer { if address { stacked.insert("t\(made)") } }
+            try make(value, .conditional(.binary(condition, .unequal, .uint(0)), first, second), &out)
+
+        case .localGet(let number):
+            guard locals.indices.contains(number) else { throw .malformed(function: index) }
+            if let fixed = fixed[number] {
+                push(.i32, .convert(.int, [.uint(UInt32(bitPattern: fixed))]))
+            } else {
+                push(locals[number], .name("l\(number)"))
+            }
+
+        case .localSet(let number): try set(number, try pop(), &out)
+
+        case .localTee(let number):
+            guard let entry = stack.last else { throw .malformed(function: index) }
+            _ = try pop()
+            try set(number, entry.expression, &out)
+            if let whole = fixed[number] {
+                push(.i32, .convert(.int, [.uint(UInt32(bitPattern: whole))]))
+            } else {
+                push(entry.value, .name("l\(number)"))
+            }
+
+        case .globalGet(let number):
+            guard module.globals.indices.contains(number) else { throw .malformed(function: index) }
+            try make(module.globals[number].kind.value, .member(Shader.Compiler.Unit.state, "g\(number)"), &out)
+            if number == 0 { stacked.insert("t\(made)") }
+
+        case .globalSet(let number): out.append(.assign(.member(Shader.Compiler.Unit.state, "g\(number)"), try pop()))
+        case .i32(let number): push(.i32, .convert(.int, [.uint(UInt32(bitPattern: number))]))
+        case .i64(let number): push(.i64, .convert(.long, [.ulong(UInt64(bitPattern: number))]))
+        case .f32(let bits): push(.f32, .float(bits))
+        case .f64: throw .value(.f64, function: index)
+        case .load(let load, let address): try self.load(load, address, &out)
+        case .store(let store, let address): try self.store(store, address, &out)
+        case .memoryCopy: try fill(&out, copying: true)
+        case .memoryFill: try fill(&out, copying: false)
+        case .numeric(let numeric): try self.numeric(numeric, &out)
+
+        case .saturating(let saturating):
+            let value = try pop(.f32)
+            switch saturating {
+            case .i32TruncSatF32S: try make(.i32, .convert(.int, [value]), &out)
+            case .i32TruncSatF32U: try make(.i32, .convert(.int, [.convert(.uint, [value])]), &out)
+            case .i64TruncSatF32S: try make(.i64, .convert(.long, [value]), &out)
+            case .i64TruncSatF32U: try make(.i64, .convert(.long, [.convert(.ulong, [value])]), &out)
+            default: throw .value(.f64, function: index)
+            }
+
+        case .call(let callee): try call(callee, &out)
+        default: throw .instruction("\(instruction)", function: index)
+        }
+    }
+
+    private mutating func set(_ number: Int, _ value: Apple.MSL.Expression, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        guard locals.indices.contains(number) else { throw .malformed(function: index) }
+        fixed[number] = locals[number] == .i32 ? Self.number(value) : nil
+        let address = stacked(value)
+        try keep(local: number, &out)
+        if address { stacked.insert("l\(number)") } else { stacked.remove("l\(number)") }
+        if value != .name("l\(number)") { out.append(.assign(.name("l\(number)"), value)) }
+    }
+
+    private mutating func arguments(_ count: Int) throws(Shader.Compiler.Error) -> [Apple.MSL.Expression] {
+        guard stack.count >= count else { throw .malformed(function: index) }
+        defer { stack.removeLast(count) }
+        return stack.suffix(count).map(\.expression)
+    }
+
+    private mutating func call(_ callee: Int, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        let imported = module.imported
+        guard let signature = module.signature(of: callee) else { throw .malformed(function: index) }
+        let arguments = try arguments(signature.parameters.count)
+        guard !imported.indices.contains(callee) else {
+            try outside(imported[callee].module, imported[callee].name, arguments, &out)
+            return
+        }
+        let its = surveyed[callee]?.fixed ?? []
+        let called = Shader.Compiler.Key(index: callee, constants: key.constants.intersection(its))
+        use.calls.insert(called)
+        var given: [Apple.MSL.Expression] = []
+        for (place, argument) in arguments.enumerated() {
+            if let access = numbering[callee]?[place] {
+                given.append(try buffer(argument, access))
+            } else {
+                given.append(argument)
+            }
+        }
+        let call = Apple.MSL.Expression.call(called.name, [Shader.Compiler.Unit.state] + given)
+        if let result = signature.results.first {
+            try make(result, call, &out)
+        } else {
+            out.append(.evaluate(call))
+        }
+    }
+
+    /// The number a constant is.
+    static func number(_ expression: Apple.MSL.Expression?) -> Int32? {
+        guard case .convert(.int, let values)? = expression, values.count == 1, case .uint(let bits)? = values.first else { return nil }
+        return Int32(bitPattern: bits)
+    }
+
+    /// Which of a vector's four components a constant names.
+    private func component(_ expression: Apple.MSL.Expression?) throws(Shader.Compiler.Error) -> UInt32 {
+        guard let number = Self.number(expression), (0..<4).contains(number) else { throw .constant(function: index) }
+        return UInt32(number)
+    }
+
+    private func constant(_ expression: Apple.MSL.Expression?) throws(Shader.Compiler.Error) -> Int32 {
+        guard let number = Self.number(expression) else { throw .constant(function: index) }
+        return number
+    }
+
+    /// The memory a number stands for: the state's, or a parameter's.
+    private mutating func buffer(_ expression: Apple.MSL.Expression?, _ access: Shader.Compiler.Access) throws(Shader.Compiler.Error) -> Apple.MSL.Expression {
+        if let number = Self.number(expression) {
+            if access.written { use.writes.insert(number) } else { use.reads.insert(number) }
+            return .member(Shader.Compiler.Unit.state, access.written ? "w\(number)" : "r\(number)")
+        }
+        guard !entry, case .name(let name)? = expression, name.hasPrefix("l"), let local = Int(name.dropFirst()),
+            let signature = module.signature(of: index), signature.parameters.indices.contains(local),
+            !module.functions[index - module.imported.count].body.assigned.contains(local)
+        else { throw .constant(function: index) }
+        numbered[local, default: .init()].written = access.written || numbered[local]?.written ?? false
+        return .name(name)
+    }
+
+    private mutating func outside(_ from: String, _ name: String, _ arguments: [Apple.MSL.Expression], _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        func word(_ pointer: Apple.MSL.Expression) -> Apple.MSL.Expression {
+            if case .convert(.int, let values) = arguments[1], case .uint(let offset)? = values.first {
+                return .element(pointer, .uint(offset >> 2))
+            }
+            return .element(pointer, .binary(.convert(.uint, [arguments[1]]), .right, .uint(2)))
+        }
+        func byte(_ pointer: Apple.MSL.Expression, constant: Bool) -> Apple.MSL.Expression {
+            return .element(
+                .pointer(.pointer(.scalar(.uchar), .device, constant: constant), pointer),
+                .convert(.uint, [arguments[1]])
+            )
+        }
+        let state = Shader.Compiler.Unit.state
+        switch (from, name, arguments.count) {
+        case ("shader", "load", 2):
+            if let number = Self.number(arguments[0]), Self.number(arguments[1]) != nil {
+                let constant = key.constants.contains(number)
+                use.fixed.insert(number)
+                if constant { use.constants.insert(number) } else if surveyed[index] != nil { use.reads.insert(number) }
+                try make(.i32, .convert(.int, [word(.member(Shader.Compiler.Unit.state, constant ? "c\(number)" : "r\(number)"))]), &out)
+                return
+            }
+            let memory = try buffer(arguments.first, .init())
+            try make(.i32, .convert(.int, [word(memory)]), &out)
+
+        case ("shader", "store", 3):
+            let memory = try buffer(arguments.first, .init(written: true))
+            out.append(.assign(word(memory), .convert(.uint, [arguments[2]])))
+
+        case ("shader", "result", 2):
+            let component = try constant(arguments.first)
+            use.results.insert(component)
+            out.append(.assign(.member(Shader.Compiler.Unit.state, "result\(component)"), arguments[1]))
+
+        case ("shader", "load_wide", 2):
+            let place: Apple.MSL.Expression
+            let memory: Apple.MSL.Expression
+            var space = Apple.MSL.Space.device
+            if let number = Self.number(arguments[0]), let offset = Self.number(arguments[1]) {
+                let constant = key.constants.contains(number)
+                use.fixed.insert(number)
+                if constant { use.constants.insert(number) } else if surveyed[index] != nil { use.reads.insert(number) }
+                memory = .member(Shader.Compiler.Unit.state, constant ? "c\(number)" : "r\(number)")
+                if constant { space = .constant }
+                place = .uint(UInt32(bitPattern: offset) >> 3)
+            } else {
+                memory = try buffer(arguments.first, .init())
+                place = .binary(.convert(.uint, [arguments[1]]), .right, .uint(3))
+            }
+            let pair = Apple.MSL.Kind.vector(.uint, 2)
+            let wide = Apple.MSL.Expression.element(.pointer(.pointer(pair, space, constant: space == .device), memory), place)
+            try make(.i64, .convert(.long, [.bits(.ulong, wide)]), &out)
+
+        case ("shader", "store_wide", 3):
+            let memory = try buffer(arguments.first, .init(written: true))
+            let place = Apple.MSL.Expression.binary(.convert(.uint, [arguments[1]]), .right, .uint(3))
+            let pair = Apple.MSL.Kind.vector(.uint, 2)
+            out.append(
+                .assign(.element(.pointer(.pointer(pair, .device), memory), place), .bits(pair, .convert(.ulong, [arguments[2]])))
+            )
+
+        case ("shader", "local", 2):
+            let number = try constant(arguments[0])
+            use.locals[number] = max(use.locals[number] ?? 0, try constant(arguments[1]))
+            let array = Apple.MSL.Expression.member(Shader.Compiler.Unit.state, "local\(number)")
+            out += (0..<UInt32(use.locals[number] ?? 0)).map { .assign(.element(array, .uint($0)), .uint(0)) }
+
+        case ("shader", "local_load", 2):
+            let number = try constant(arguments[0])
+            try make(.i32, .convert(.int, [.element(.member(Shader.Compiler.Unit.state, "local\(number)"), .convert(.uint, [arguments[1]]))]), &out)
+
+        case ("shader", "local_store", 3):
+            let number = try constant(arguments[0])
+            out.append(.assign(.element(.member(Shader.Compiler.Unit.state, "local\(number)"), .convert(.uint, [arguments[1]])), .convert(.uint, [arguments[2]])))
+
+        case ("shader", "load_byte", 2):
+            let memory = try buffer(arguments.first, .init())
+            try make(.i32, .convert(.int, [byte(memory, constant: true)]), &out)
+
+        case ("shader", "store_byte", 3):
+            let memory = try buffer(arguments.first, .init(written: true))
+            out.append(.assign(byte(memory, constant: false), .convert(.scalar(.uchar), [arguments[2]])))
+
+        case ("shader", "lane", 0), ("shader", "lanes", 0):
+            use.lanes = true
+            try make(.i32, .convert(.int, [.member(Shader.Compiler.Unit.state, name)]), &out)
+
+        case ("shader", "barrier", 0):
+            out.append(.evaluate(.call("simdgroup_barrier", [.name("mem_flags::mem_device")])))
+
+        case ("shader", "prefix", 1): try make(.f32, .call("simd_prefix_inclusive_sum", arguments), &out)
+
+        case ("shader", "final", 1):
+            use.lanes = true
+            let last = Apple.MSL.Expression.binary(.member(Shader.Compiler.Unit.state, "lanes"), .minus, .uint(1))
+            try make(.f32, .call("simd_broadcast", arguments + [.convert(.scalar(.ushort), [last])]), &out)
+
+        case ("shader", "surface", 6):
+            use.surface = true
+            let place = Apple.MSL.Expression.convert(.vector(.uint, 2), arguments[4...].map { .convert(.uint, [$0]) })
+            let vector = Apple.MSL.Expression.convert(.vector(.float, 4), Array(arguments[..<4]))
+            out.append(.evaluate(.call("\(Apple.MSL.Expression.member(Shader.Compiler.Unit.state, "surface")).write", [vector, place])))
+
+        case ("shader", "texture_load", 3), ("shader", "texture_sample", 3):
+            let number = try constant(arguments[0])
+            use.textures.insert(number)
+            use.texel = true
+            let texture = "\(Apple.MSL.Expression.member(state, "t\(number)"))"
+            let read: Apple.MSL.Expression
+            if name == "texture_load" {
+                read = .call("\(texture).read", [.convert(.vector(.uint, 2), arguments[1...].map { .convert(.uint, [$0]) })])
+            } else {
+                use.samples = true
+                let size = Apple.MSL.Expression.convert(.vector(.float, 2), [.call("\(texture).get_width", []), .call("\(texture).get_height", [])])
+                let point = Apple.MSL.Expression.binary(.convert(.vector(.float, 2), Array(arguments[1...])), .over, size)
+                read = .call("\(texture).sample", [.member(state, "between"), point])
+            }
+            out.append(.assign(.member(state, "texel"), read))
+
+        case ("shader", "texel", 1):
+            use.texel = true
+            try make(.f32, .element(.member(state, "texel"), .uint(try component(arguments[0]))), &out)
+
+        case ("shader", "texture_store", 7):
+            let number = try constant(arguments[0])
+            use.stores.insert(number)
+            let place = Apple.MSL.Expression.convert(.vector(.uint, 2), arguments[5...].map { .convert(.uint, [$0]) })
+            let vector = Apple.MSL.Expression.convert(.vector(.float, 4), Array(arguments[1..<5]))
+            out.append(.evaluate(.call("\(Apple.MSL.Expression.member(state, "u\(number)")).write", [vector, place])))
+
+        case ("shader", "position", 4):
+            use.position = true
+            out.append(.assign(.member(state, "position"), .convert(.vector(.float, 4), arguments)))
+
+        case ("shader", "vary", 5):
+            let place = try constant(arguments[0])
+            use.handed[place] = false
+            out.append(.assign(.member(state, "v\(place)"), .convert(.vector(.float, 4), Array(arguments[1...]))))
+
+        case ("shader", "vary_flat", 5):
+            let place = try constant(arguments[0])
+            use.handed[place] = true
+            out.append(.assign(.member(state, "f\(place)"), .convert(.vector(.uint, 4), arguments[1...].map { .convert(.uint, [$0]) })))
+
+        case ("shader", "varying", 2):
+            let place = try constant(arguments[0])
+            use.taken[place] = false
+            try make(.f32, .element(.member(state, "v\(place)"), .uint(try component(arguments[1]))), &out)
+
+        case ("shader", "varying_flat", 2):
+            let place = try constant(arguments[0])
+            use.taken[place] = true
+            try make(.i32, .convert(.int, [.element(.member(state, "f\(place)"), .uint(try component(arguments[1])))]), &out)
+
+        case ("shader", "exp", 1), ("shader", "sin", 1), ("shader", "cos", 1), ("shader", "atan2", 2), ("shader", "pow", 2):
+            try make(.f32, .call(name, arguments), &out)
+
+        case ("env", "powf", 2), ("env", "atan2f", 2), ("env", "tanf", 1), ("env", "atanf", 1), ("env", "roundf", 1), ("env", "fmodf", 2):
+            try make(.f32, .call(String(name.dropLast()), arguments), &out)
+
+        case (_, "__extendhfsf2", 1):
+            try make(.f32, .convert(.float, [.bits(.scalar(.half), .convert(.scalar(.ushort), [arguments[0]]))]), &out)
+
+        case (_, "__truncsfhf2", 1):
+            let bits = Apple.MSL.Expression.bits(.scalar(.ushort), .convert(.scalar(.half), [arguments[0]]))
+            try make(.i32, .convert(.int, [.convert(.uint, [bits])]), &out)
+
+        default: throw .imported(module: from, name: name)
+        }
+    }
+}
+
+extension Shader.Compiler.Body {
+
+    /// The word at an address, which is checked unless it is known to lie in the stack.
+    private mutating func word(_ base: Apple.MSL.Expression, _ offset: UInt32) -> Apple.MSL.Expression {
+        call(stacked(base) ? .loadStack : .load, [at(base, offset)])
+    }
+
+    private mutating func call(_ helper: Shader.Compiler.Helper, _ arguments: [Apple.MSL.Expression]) -> Apple.MSL.Expression {
+        use.helpers.insert(helper)
+        return .call(helper.rawValue, [Shader.Compiler.Unit.state] + arguments)
+    }
+
+    /// An address, with a constant added.
+    private func at(_ base: Apple.MSL.Expression, _ offset: UInt32) -> Apple.MSL.Expression {
+        let base = Apple.MSL.Expression.convert(.uint, [base])
+        return offset == 0 ? base : .binary(base, .plus, .uint(offset))
+    }
+
+    /// The bytes at an address as one number, lowest first.
+    private mutating func bytes(_ count: UInt32, _ base: Apple.MSL.Expression, _ address: W3C.WebAssembly.Instruction.Address) -> Apple.MSL.Expression {
+        if count == 4, address.alignment >= 2 { return word(base, address.offset) }
+        let bytes = (0..<count).map { place in
+            let byte = call(.loadByte, [at(base, address.offset &+ place)])
+            return place == 0 ? byte : Apple.MSL.Expression.binary(byte, .left, .uint(8 * place))
+        }
+        return bytes.dropFirst().reduce(bytes.first ?? .uint(0)) { .binary($0, .or, $1) }
+    }
+
+    private mutating func double(_ base: Apple.MSL.Expression, _ address: W3C.WebAssembly.Instruction.Address) -> Apple.MSL.Expression {
+        let low = bytes(4, base, address)
+        let high = bytes(4, base, .init(offset: address.offset &+ 4, alignment: address.alignment))
+        return .convert(.long, [.binary(.convert(.ulong, [low]), .or, .binary(.convert(.ulong, [high]), .left, .uint(32)))])
+    }
+
+    mutating func load(_ load: W3C.WebAssembly.Instruction.Load, _ address: W3C.WebAssembly.Instruction.Address, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        let base = try pop(.i32)
+        func signed(_ scalar: Apple.MSL.Scalar, _ bits: Apple.MSL.Expression) -> Apple.MSL.Expression { .convert(.scalar(scalar), [bits]) }
+        switch load {
+        case .i32Load: try make(.i32, .convert(.int, [bytes(4, base, address)]), &out)
+        case .i64Load: try make(.i64, double(base, address), &out)
+        case .f32Load: try make(.f32, .bits(.float, bytes(4, base, address)), &out)
+        case .f64Load: throw .value(.f64, function: index)
+        case .i32Load8S: try make(.i32, .convert(.int, [signed(.char, bytes(1, base, address))]), &out)
+        case .i32Load8U: try make(.i32, .convert(.int, [bytes(1, base, address)]), &out)
+        case .i32Load16S: try make(.i32, .convert(.int, [signed(.short, bytes(2, base, address))]), &out)
+        case .i32Load16U: try make(.i32, .convert(.int, [bytes(2, base, address)]), &out)
+        case .i64Load8S: try make(.i64, .convert(.long, [signed(.char, bytes(1, base, address))]), &out)
+        case .i64Load8U: try make(.i64, .convert(.long, [bytes(1, base, address)]), &out)
+        case .i64Load16S: try make(.i64, .convert(.long, [signed(.short, bytes(2, base, address))]), &out)
+        case .i64Load16U: try make(.i64, .convert(.long, [bytes(2, base, address)]), &out)
+        case .i64Load32S: try make(.i64, .convert(.long, [signed(.int, bytes(4, base, address))]), &out)
+        case .i64Load32U: try make(.i64, .convert(.long, [bytes(4, base, address)]), &out)
+        }
+    }
+
+    mutating func store(_ store: W3C.WebAssembly.Instruction.Store, _ address: W3C.WebAssembly.Instruction.Address, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        guard let value = stack.last?.value else { throw .malformed(function: index) }
+        let number = try pop()
+        let base = try pop(.i32)
+        func put(_ count: UInt32, _ bits: Apple.MSL.Expression, _ address: W3C.WebAssembly.Instruction.Address, _ body: inout Self) {
+            if count == 4, address.alignment >= 2 {
+                out.append(.evaluate(body.call(body.stacked(base) ? .storeStack : .store, [body.at(base, address.offset), bits])))
+            } else {
+                out += (0..<count).map { place in
+                    let byte = place == 0 ? bits : Apple.MSL.Expression.binary(bits, .right, .uint(8 * place))
+                    return .evaluate(body.call(.storeByte, [body.at(base, address.offset &+ place), byte]))
+                }
+            }
+        }
+        let bits = value == .f32 ? Apple.MSL.Expression.bits(.uint, number) : .convert(.uint, [number])
+        switch store {
+        case .i32Store, .f32Store, .i64Store32: put(4, bits, address, &self)
+
+        case .i64Store:
+            put(4, bits, address, &self)
+            let high = Apple.MSL.Expression.convert(.uint, [.binary(.convert(.ulong, [number]), .right, .uint(32))])
+            put(4, high, .init(offset: address.offset &+ 4, alignment: address.alignment), &self)
+
+        case .f64Store: throw .value(.f64, function: index)
+        case .i32Store8, .i64Store8: put(1, bits, address, &self)
+        case .i32Store16, .i64Store16: put(2, bits, address, &self)
+        }
+    }
+
+    /// Copies bytes or fills them with one.
+    mutating func fill(_ out: inout [Apple.MSL.Statement], copying: Bool) throws(Shader.Compiler.Error) {
+        let count = try pop(.i32)
+        let from = try pop(.i32)
+        let to = try pop(.i32)
+        // WHY: A copy that reaches over itself would have to run backwards.
+        made += 1
+        let name = Apple.MSL.Expression.name("t\(made)")
+        out.append(.declare(.uint, "t\(made)", .uint(0)))
+        func place(_ base: Apple.MSL.Expression) -> Apple.MSL.Expression { .binary(.convert(.uint, [base]), .plus, name) }
+        if let whole = Self.number(count), whole % 4 == 0, whole <= 512, copying ? stacked(from) && stacked(to) : Self.number(from) == 0 && stacked(to) {
+            // WHY: Values in the stack lie at multiples of four bytes.
+            let words = (0..<UInt32(whole) / 4).map { $0 * 4 }
+            let values = words.map { place -> Apple.MSL.Expression in
+                guard copying else { return .uint(0) }
+                made += 1
+                out.append(.declare(.uint, "t\(made)", word(from, place)))
+                return .name("t\(made)")
+            }
+            for (place, value) in zip(words, values) { out.append(.evaluate(call(.storeStack, [at(to, place), value]))) }
+            return
+        }
+        var body: [Apple.MSL.Statement] = []
+        if copying {
+            let length = Apple.MSL.Expression.convert(.uint, [count])
+            let backwards = Apple.MSL.Expression.binary(.convert(.uint, [from]), .less, .convert(.uint, [to]))
+            let step = Apple.MSL.Expression.conditional(backwards, .binary(.binary(length, .minus, .uint(1)), .minus, name), name)
+            let source = call(.loadByte, [.binary(.convert(.uint, [from]), .plus, step)])
+            body.append(.evaluate(call(.storeByte, [.binary(.convert(.uint, [to]), .plus, step), source])))
+        } else {
+            body.append(.evaluate(call(.storeByte, [place(to), .convert(.uint, [from])])))
+        }
+        body.append(.assign(name, .binary(name, .plus, .uint(1))))
+        out.append(.while(.binary(name, .less, .convert(.uint, [count])), body))
+    }
+}
+
+extension Shader.Compiler.Body {
+    private mutating func integer(_ width: Width, _ sign: Apple.MSL.Expression.Binary, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        let second = try pop(width.value)
+        let first = try pop(width.value)
+        if let a = Self.number(first), let b = Self.number(second), let whole = Self.worked(a, sign, b) {
+            push(.i32, .convert(.int, [.uint(UInt32(bitPattern: whole))]))
+            return
+        }
+        let worked = Apple.MSL.Expression.binary(Self.unsigned(first, width.unsigned), sign, Self.unsigned(second, width.unsigned))
+        let address =
+            stacked(first) != stacked(second) && (sign == .plus || sign == .minus || (sign == .or && (Self.number(first) ?? Self.number(second)) != nil))
+        try make(width.value, .convert(width.signed, [worked]), &out)
+        if address { stacked.insert("t\(made)") }
+    }
+
+    /// What two constants give.
+    private static func worked(_ first: Int32, _ sign: Apple.MSL.Expression.Binary, _ second: Int32) -> Int32? {
+        switch sign {
+        case .plus: first &+ second
+        case .minus: first &- second
+        case .times: first &* second
+        case .and: first & second
+        case .or: first | second
+        default: nil
+        }
+    }
+
+    /// An expression as a type: a constant as that type's, and one that has the type as it stands.
+    private static func unsigned(_ expression: Apple.MSL.Expression, _ kind: Apple.MSL.Kind) -> Apple.MSL.Expression {
+        switch (kind, expression) {
+        case (.uint, .convert(.int, let values)), (.ulong, .convert(.long, let values)):
+            switch values.first {
+            case .uint(let bits)? where values.count == 1 && kind == .uint: .uint(bits)
+            case .ulong(let bits)? where values.count == 1 && kind == .ulong: .ulong(bits)
+            default: .convert(kind, [expression])
+            }
+
+        case (.int, _), (.long, _), (.float, _): expression
+        default: .convert(kind, [expression])
+        }
+    }
+
+    /// A shift's count within the width.
+    private static func count(_ expression: Apple.MSL.Expression, _ mask: UInt32) -> Apple.MSL.Expression {
+        guard case .convert(_, let values) = expression, values.count == 1 else {
+            return .binary(.convert(.uint, [expression]), .and, .uint(mask))
+        }
+        switch values[0] {
+        case .uint(let bits): return .uint(bits & mask)
+        case .ulong(let bits): return .uint(UInt32(truncatingIfNeeded: bits) & mask)
+        default: return .binary(.convert(.uint, [expression]), .and, .uint(mask))
+        }
+    }
+
+    private mutating func signed(_ width: Width, _ sign: Apple.MSL.Expression.Binary, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        let second = try pop(width.value)
+        try make(width.value, .binary(try pop(width.value), sign, second), &out)
+    }
+
+    private mutating func compare(
+        _ value: W3C.WebAssembly.Value,
+        as kind: Apple.MSL.Kind,
+        _ sign: Apple.MSL.Expression.Binary,
+        _ out: inout [Apple.MSL.Statement]
+    ) throws(Shader.Compiler.Error) {
+        let second = try pop(value)
+        let first = try pop(value)
+        let compared = Apple.MSL.Expression.binary(Self.unsigned(first, kind), sign, Self.unsigned(second, kind))
+        try make(.i32, .convert(.int, [compared]), &out)
+    }
+
+    private mutating func shift(_ width: Width, _ sign: Apple.MSL.Expression.Binary, as kind: Apple.MSL.Kind, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        let count = Self.count(try pop(width.value), width.mask)
+        let value = try pop(width.value)
+        try make(width.value, .convert(width.signed, [.binary(.convert(kind, [value]), sign, count)]), &out)
+    }
+
+    private mutating func rotate(_ width: Width, right: Bool, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        let count = Apple.MSL.Expression.convert(width.unsigned, [try pop(width.value)])
+        let value = Apple.MSL.Expression.convert(width.unsigned, [try pop(width.value)])
+        let turned = Apple.MSL.Expression.call("rotate", [value, right ? .unary(.minus, count) : count])
+        try make(width.value, .convert(width.signed, [turned]), &out)
+    }
+
+    private mutating func unary(
+        _ from: W3C.WebAssembly.Value,
+        _ to: W3C.WebAssembly.Value,
+        _ out: inout [Apple.MSL.Statement],
+        _ worked: (Apple.MSL.Expression) -> Apple.MSL.Expression
+    ) throws(Shader.Compiler.Error) {
+        try make(to, worked(try pop(from)), &out)
+    }
+
+    private mutating func floating(_ out: inout [Apple.MSL.Statement], _ worked: (Apple.MSL.Expression, Apple.MSL.Expression) -> Apple.MSL.Expression) throws(Shader.Compiler.Error) {
+        let second = try pop(.f32)
+        try make(.f32, worked(try pop(.f32), second), &out)
+    }
+
+    mutating func numeric(_ numeric: W3C.WebAssembly.Instruction.Numeric, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        switch numeric {
+        case .i32Eqz, .i32Eq, .i32Ne, .i32LtS, .i32LtU, .i32GtS, .i32GtU, .i32LeS, .i32LeU, .i32GeS, .i32GeU,
+            .i64Eqz, .i64Eq, .i64Ne, .i64LtS, .i64LtU, .i64GtS, .i64GtU, .i64LeS, .i64LeU, .i64GeS, .i64GeU,
+            .f32Eq, .f32Ne, .f32Lt, .f32Gt, .f32Le, .f32Ge:
+            try comparison(numeric, &out)
+
+        case .i32Clz, .i32Ctz, .i32Popcnt, .i32Add, .i32Sub, .i32Mul, .i32DivS, .i32DivU, .i32RemS, .i32RemU, .i32And, .i32Or, .i32Xor,
+            .i32Shl, .i32ShrS, .i32ShrU, .i32Rotl, .i32Rotr:
+            try arithmetic(numeric.offset(from: .i32Clz), .narrow, &out)
+
+        case .i64Clz, .i64Ctz, .i64Popcnt, .i64Add, .i64Sub, .i64Mul, .i64DivS, .i64DivU, .i64RemS, .i64RemU, .i64And, .i64Or, .i64Xor,
+            .i64Shl, .i64ShrS, .i64ShrU, .i64Rotl, .i64Rotr:
+            try arithmetic(numeric.offset(from: .i64Clz), .wide, &out)
+
+        case .f32Abs: try unary(.f32, .f32, &out) { .bits(.float, .binary(.bits(.uint, $0), .and, .uint(0x7FFF_FFFF))) }
+        case .f32Neg: try unary(.f32, .f32, &out) { .bits(.float, .binary(.bits(.uint, $0), .xor, .uint(0x8000_0000))) }
+        case .f32Ceil: try unary(.f32, .f32, &out) { .call("ceil", [$0]) }
+        case .f32Floor: try unary(.f32, .f32, &out) { .call("floor", [$0]) }
+        case .f32Trunc: try unary(.f32, .f32, &out) { .call("trunc", [$0]) }
+        case .f32Nearest: try unary(.f32, .f32, &out) { .call("rint", [$0]) }
+        case .f32Sqrt: try unary(.f32, .f32, &out) { .call("sqrt", [$0]) }
+        case .f32Add: try floating(&out) { .binary($0, .plus, $1) }
+        case .f32Sub: try floating(&out) { .binary($0, .minus, $1) }
+        case .f32Mul: try floating(&out) { .binary($0, .times, $1) }
+        case .f32Div: try floating(&out) { .binary($0, .over, $1) }
+
+        case .f32Min:
+            use.helpers.insert(.least)
+            try floating(&out) { .call(Shader.Compiler.Helper.least.rawValue, [$0, $1]) }
+
+        case .f32Max:
+            use.helpers.insert(.most)
+            try floating(&out) { .call(Shader.Compiler.Helper.most.rawValue, [$0, $1]) }
+
+        case .f32Copysign: try floating(&out) { .call("copysign", [$0, $1]) }
+        default: try conversion(numeric, &out)
+        }
+    }
+
+    private mutating func comparison(_ numeric: W3C.WebAssembly.Instruction.Numeric, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        let signs: [Apple.MSL.Expression.Binary] = [.equal, .unequal, .less, .less, .greater, .greater, .atMost, .atMost, .atLeast, .atLeast]
+        switch numeric {
+        case .i32Eqz: try unary(.i32, .i32, &out) { .convert(.int, [.binary($0, .equal, .uint(0))]) }
+        case .i64Eqz: try unary(.i64, .i32, &out) { .convert(.int, [.binary($0, .equal, .ulong(0))]) }
+
+        default:
+            if numeric.offset(from: .f32Eq) >= 0 {
+                let floats: [Apple.MSL.Expression.Binary] = [.equal, .unequal, .less, .greater, .atMost, .atLeast]
+                try compare(.f32, as: .float, floats[numeric.offset(from: .f32Eq)], &out)
+            } else {
+                let wide = numeric.offset(from: .i64Eqz) > 0
+                let place = numeric.offset(from: wide ? .i64Eq : .i32Eq)
+                let width = wide ? Width.wide : .narrow
+                let unsigned = place > 2 && place % 2 == 1
+                try compare(width.value, as: unsigned ? width.unsigned : width.signed, signs[place], &out)
+            }
+        }
+    }
+
+    private mutating func arithmetic(_ place: Int, _ width: Width, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        func counted(_ name: String) -> (Apple.MSL.Expression) -> Apple.MSL.Expression {
+            { .convert(width.signed, [.call(name, [.convert(width.unsigned, [$0])])]) }
+        }
+        switch place {
+        case 0: try unary(width.value, width.value, &out, counted("clz"))
+        case 1: try unary(width.value, width.value, &out, counted("ctz"))
+        case 2: try unary(width.value, width.value, &out, counted("popcount"))
+        case 3: try integer(width, .plus, &out)
+        case 4: try integer(width, .minus, &out)
+        case 5: try integer(width, .times, &out)
+        case 6: try signed(width, .over, &out)
+        case 7: try integer(width, .over, &out)
+        case 8: try signed(width, .remainder, &out)
+        case 9: try integer(width, .remainder, &out)
+        case 10: try integer(width, .and, &out)
+        case 11: try integer(width, .or, &out)
+        case 12: try integer(width, .xor, &out)
+        case 13: try shift(width, .left, as: width.unsigned, &out)
+        case 14: try shift(width, .right, as: width.signed, &out)
+        case 15: try shift(width, .right, as: width.unsigned, &out)
+        case 16: try rotate(width, right: false, &out)
+        default: try rotate(width, right: true, &out)
+        }
+    }
+
+    private mutating func conversion(_ numeric: W3C.WebAssembly.Instruction.Numeric, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+        func through(_ kinds: Apple.MSL.Kind...) -> (Apple.MSL.Expression) -> Apple.MSL.Expression {
+            { kinds.reduce($0) { .convert($1, [$0]) } }
+        }
+        switch numeric {
+        case .i32WrapI64: try unary(.i64, .i32, &out, through(.ulong, .uint, .int))
+        case .i32TruncF32S: try unary(.f32, .i32, &out, through(.int))
+        case .i32TruncF32U: try unary(.f32, .i32, &out, through(.uint, .int))
+        case .i64ExtendI32S: try unary(.i32, .i64, &out, through(.long))
+        case .i64ExtendI32U: try unary(.i32, .i64, &out, through(.uint, .ulong, .long))
+        case .i64TruncF32S: try unary(.f32, .i64, &out, through(.long))
+        case .i64TruncF32U: try unary(.f32, .i64, &out, through(.ulong, .long))
+        case .f32ConvertI32S: try unary(.i32, .f32, &out, through(.float))
+        case .f32ConvertI32U: try unary(.i32, .f32, &out, through(.uint, .float))
+        case .f32ConvertI64S: try unary(.i64, .f32, &out, through(.float))
+        case .f32ConvertI64U: try unary(.i64, .f32, &out, through(.ulong, .float))
+        case .i32ReinterpretF32: try unary(.f32, .i32, &out) { .bits(.int, $0) }
+        case .f32ReinterpretI32: try unary(.i32, .f32, &out) { .bits(.float, $0) }
+        case .i32Extend8S: try unary(.i32, .i32, &out, through(.scalar(.char), .int))
+        case .i32Extend16S: try unary(.i32, .i32, &out, through(.scalar(.short), .int))
+        case .i64Extend8S: try unary(.i64, .i64, &out, through(.scalar(.char), .long))
+        case .i64Extend16S: try unary(.i64, .i64, &out, through(.scalar(.short), .long))
+        case .i64Extend32S: try unary(.i64, .i64, &out, through(.int, .long))
+        default: throw .value(.f64, function: index)
+        }
     }
 }

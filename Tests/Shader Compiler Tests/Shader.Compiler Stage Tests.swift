@@ -31,9 +31,9 @@ extension `Shader.Compiler Tests` {
             .i32(2), .localGet(1), .i32(4), .i32(8), .call(9), .i32(0), .i32(0), .call(2),
         ]
         var pixel: [Instruction] = [.i32(3), .localGet(0), .localGet(1), .call(3), .i32(2), .i32(0), .call(5), .drop]
-        for component in 0..<4 { pixel += [.i32(Int32(component)), .i32(Int32(component)), .call(4), .call(6)] }
+        pixel += (Int32(0)..<4).flatMap { component -> [Instruction] in [.i32(component), .i32(component), .call(4), .call(6)] }
         var copy: [Instruction] = [.i32(1), .localGet(0), .localGet(1), .call(7), .i32(5)]
-        for component in 0..<4 { copy += [.i32(Int32(component)), .call(4)] }
+        copy += (Int32(0)..<4).flatMap { component -> [Instruction] in [.i32(component), .call(4)] }
         copy += [.localGet(0), .localGet(1), .call(8)]
         module.functions = [
             .init(type: 0, locals: [], body: corner), .init(type: 1, locals: [], body: pixel), .init(type: 0, locals: [], body: copy),
