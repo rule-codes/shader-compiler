@@ -237,7 +237,7 @@ extension Shader.Compiler.Unit {
     }
 
     private func function(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) throws(Shader.Compiler.Error) -> Apple.MSL.Function {
-        guard let signature = module.signature(of: entry.index), use.reads.isEmpty, use.writes.isEmpty, !use.lanes, !use.surface,
+        guard let signature = module.signature(of: Ordinal(UInt(entry.index))), use.reads.isEmpty, use.writes.isEmpty, !use.lanes, !use.surface,
             use.textures.isEmpty, use.stores.isEmpty, !use.position, use.handed.isEmpty, use.taken.isEmpty
         else {
             throw .signature(entry: entry.name)
@@ -350,7 +350,7 @@ extension Shader.Compiler.Unit {
         if use.samples { items.append(.variable(nil, .sampler, Shader.Compiler.WGSL.sampler, binding: .init(group: 0, binding: 4))) }
         for number in use.textures.union(use.stores).sorted() {
             let kind: W3C.WGSL.Kind = use.stores.contains(number) ? .storageTexture("rgba16float") : .texture
-            items.append(.variable(nil, kind, Shader.Compiler.WGSL.texture(number), binding: .init(group: 1, binding: Int(number))))
+            items.append(.variable(nil, kind, Shader.Compiler.WGSL.texture(number), binding: .init(group: Ordinal(UInt(1)), binding: Ordinal(UInt(Int(number))))))
         }
         if use.texel { items.append(.variable(.private, .vector(.f32, 4), Shader.Compiler.WGSL.texel)) }
         if use.position { items.append(.variable(.private, .vector(.f32, 4), Shader.Compiler.WGSL.position)) }

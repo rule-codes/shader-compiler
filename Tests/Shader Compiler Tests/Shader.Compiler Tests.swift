@@ -21,8 +21,8 @@ extension `Shader.Compiler Tests` {
             signature, .init(parameters: [.i32, .i32], results: [.i32]), .init(parameters: [.i32, .i32, .i32], results: []),
         ]
         module.imports = imports
-        module.functions = [.init(type: 0, locals: [], body: body)]
-        module.exports = [.init(name: name, kind: .function, index: imports.count)]
+        module.functions = [.init(type: Ordinal(UInt(0)), locals: [], body: body)]
+        module.exports = [.init(name: name, kind: .function, index: Ordinal(UInt(imports.count)))]
         return module
     }
 
@@ -208,7 +208,7 @@ extension `Shader.Compiler Tests` {
             var module = `Shader.Compiler Tests`.module("kernel_row", `Shader.Compiler Tests`.place, [.call(0), .drop])
             module.types.append(.init(parameters: [], results: [.i32]))
             module.imports = [.init(module: "shader", name: "lane", kind: .function(3))]
-            module.exports = [.init(name: "kernel_row", kind: .function, index: 1)]
+            module.exports = [.init(name: "kernel_row", kind: .function, index: Ordinal(UInt(1)))]
             let text = try Shader.Compiler.wgsl(module)["row"]?.text ?? ""
             #expect(text.contains("if (id.x != 0u) {\n        return;\n    }"))
         }

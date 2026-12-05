@@ -36,11 +36,11 @@ extension `Shader.Compiler Tests` {
         copy += (Int32(0)..<4).flatMap { component -> [Instruction] in [.i32(component), .call(4)] }
         copy += [.localGet(0), .localGet(1), .call(8)]
         module.functions = [
-            .init(type: 0, locals: [], body: corner), .init(type: 1, locals: [], body: pixel), .init(type: 0, locals: [], body: copy),
+            .init(type: Ordinal(UInt(0)), locals: [], body: corner), .init(type: Ordinal(UInt(1)), locals: [], body: pixel), .init(type: Ordinal(UInt(0)), locals: [], body: copy),
         ]
         module.exports = [
-            .init(name: "vertex_blit", kind: .function, index: 10), .init(name: "fragment_blit", kind: .function, index: 11),
-            .init(name: "kernel_copy", kind: .function, index: 12),
+            .init(name: "vertex_blit", kind: .function, index: Ordinal(UInt(10))), .init(name: "fragment_blit", kind: .function, index: Ordinal(UInt(11))),
+            .init(name: "kernel_copy", kind: .function, index: Ordinal(UInt(12))),
         ]
         return module
     }
@@ -144,7 +144,7 @@ extension `Shader.Compiler Tests` {
                 }
                 return function
             }
-            module.exports = module.exports.map { .init(name: $0.name, kind: $0.kind, index: $0.index + 1) }
+            module.exports = module.exports.map { .init(name: $0.name, kind: $0.kind, index: Ordinal(UInt($0.index + 1))) }
             module.functions[0].body += [.i32(4), .i32(0), .i32(1), .call(10)]
             #expect(throws: Shader.Compiler.Error.stage(entry: "vertex_blit")) { _ = try Shader.Compiler.wgsl(module) }
             #expect(throws: Shader.Compiler.Error.stage(entry: "vertex_blit")) { _ = try Shader.Compiler.metal(module) }

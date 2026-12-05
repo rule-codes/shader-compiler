@@ -59,7 +59,7 @@ extension Shader.Compiler.WGSL.Body {
 
     mutating func function() throws(Shader.Compiler.Error) -> W3C.WGSL.Function {
         let place = index - module.imported.count
-        guard module.functions.indices.contains(place), let signature = module.signature(of: index), signature.results.count < 2 else {
+        guard module.functions.indices.contains(place), let signature = module.signature(of: Ordinal(UInt(index))), signature.results.count < 2 else {
             throw .malformed(function: index)
         }
         let function = module.functions[place]
@@ -406,7 +406,7 @@ extension Shader.Compiler.WGSL.Body {
 
     private mutating func call(_ callee: Int, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
         let imported = module.imported
-        guard let signature = module.signature(of: callee) else { throw .malformed(function: index) }
+        guard let signature = module.signature(of: Ordinal(UInt(callee))) else { throw .malformed(function: index) }
         let arguments = try arguments(signature.parameters.count)
         guard !imported.indices.contains(callee) else {
             try outside(imported[callee].module, imported[callee].name, arguments, &out)

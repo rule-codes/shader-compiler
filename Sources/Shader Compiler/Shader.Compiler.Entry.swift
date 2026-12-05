@@ -24,7 +24,7 @@ extension Shader.Compiler.Entry {
                     case .fragment: .init(parameters: [.f32, .f32], results: [])
                     case .function: nil
                     }
-                if let wanted, module.signature(of: entry.index) != wanted {
+                if let wanted, module.signature(of: Ordinal(UInt(entry.index))) != wanted {
                     throw .signature(entry: export.name)
                 }
                 entries.append(entry)
