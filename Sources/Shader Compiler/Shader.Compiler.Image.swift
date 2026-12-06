@@ -12,12 +12,13 @@ extension Shader.Compiler {
 
         init(_ module: W3C.WebAssembly.Module) {
             var pieces: [(start: Int, bytes: [Byte])] = []
+            pieces.reserveCapacity(module.data.count)
             let hashes = Self.segments(named: Self.hash, in: module)
             for (index, data) in module.data.enumerated() where !hashes.contains(index) {
                 guard case .i32(let start)? = data.offset?.first else { continue }
                 pieces.append((Int(start), data.bytes))
             }
-            guard let low = pieces.map(\.start).min(), let high = pieces.map({ $0.start + $0.bytes.count }).max() else { return }
+            guard let low = pieces.lazy.map(\.start).min(), let high = pieces.lazy.map({ $0.start + $0.bytes.count }).max() else { return }
             let base = low & ~3
             var words = [UInt32](repeating: 0, count: (high - base + 3) / 4)
             for piece in pieces {

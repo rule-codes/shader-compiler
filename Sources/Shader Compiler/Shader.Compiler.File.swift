@@ -32,7 +32,8 @@ extension Shader.Compiler.File {
 
     /// What a file says it is made from, or nil when it is not a generated one.
     public init?(reading contents: String) {
-        guard let line = contents.split(separator: "\n", maxSplits: 1).first, line.hasPrefix(Self.mark) else { return nil }
+        let line = contents.prefix { $0 != "\n" }
+        guard line.hasPrefix(Self.mark) else { return nil }
         var rest = line.dropFirst(Self.mark.count)
         var language = Shader.Compiler.Language.metal
         if rest.hasPrefix(" (") {
@@ -68,7 +69,7 @@ extension Shader.Compiler.File {
         }
     }
 
-    private var name: String { constant.split(separator: ".").last.map(String.init) ?? constant }
+    private var name: String { constant.lastIndex(of: ".").map { String(constant[constant.index(after: $0)...]) } ?? constant }
 
     private static func lines(_ text: String, _ indent: String) -> [String] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? "" : "\(indent)\($0)" }
@@ -80,7 +81,9 @@ extension Shader.Compiler.File {
         let indent = condition == nil ? "" : "    "
         let module = path.first.map(String.init) ?? constant
         let label = language == .metal ? "" : " (\(language.rawValue))"
-        var lines = [Self.mark + label + ": " + [target, constant, condition].compactMap { $0 }.joined(separator: ", ")]
+        var said = Self.mark + label + ": " + target + ", " + constant
+        if let condition { said += ", " + condition }
+        var lines = [said]
         lines.append(Self.formatting)
         if let condition { lines.append("#if \(condition)") }
         lines += ["\(indent)import \(module)", "", "\(indent)extension \(holder) {"]

@@ -14,6 +14,7 @@ extension Shader.Compiler.Entry {
     /// The module's entries, by name.
     static func entries(of module: W3C.WebAssembly.Module) throws(Shader.Compiler.Error) -> [Self] {
         var entries: [Self] = []
+        entries.reserveCapacity(module.exports.count)
         for export in module.exports where export.kind == .function {
             let kinds = [("kernel_", Kind.kernel), ("function_", Kind.function), ("vertex_", Kind.vertex), ("fragment_", Kind.fragment)]
             for (prefix, kind) in kinds where export.name.hasPrefix(prefix) {

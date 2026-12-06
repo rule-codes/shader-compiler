@@ -60,7 +60,9 @@ extension Shader.Compiler.Body {
         locals = signature.parameters + function.locals
         results = signature.results
         var parameters = [Apple.MSL.Function.Parameter(Shader.Compiler.Unit.stateKind, "s")]
+        parameters.reserveCapacity(1 + locals.count)
         var head: [Apple.MSL.Statement] = []
+        head.reserveCapacity(locals.count)
         for (number, value) in locals.enumerated() {
             let kind = try kind(value)
             if let access = numbering[index]?[number] {
@@ -411,6 +413,7 @@ extension Shader.Compiler.Body {
         let called = Shader.Compiler.Key(index: callee, constants: key.constants.intersection(its))
         use.calls.insert(called)
         var given: [Apple.MSL.Expression] = []
+        given.reserveCapacity(arguments.count)
         for (place, argument) in arguments.enumerated() {
             if let access = numbering[callee]?[place] {
                 given.append(try buffer(argument, access))

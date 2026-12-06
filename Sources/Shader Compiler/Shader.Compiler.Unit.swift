@@ -98,7 +98,7 @@ extension Shader.Compiler.Unit {
         try analyse()
         var all = Shader.Compiler.Use()
         for use in uses.values { all.formUnion(use) }
-        let memory = Shader.Compiler.Memory(top: top, size: entries.map(size).max() ?? 0, image: image)
+        let memory = Shader.Compiler.Memory(top: top, size: entries.lazy.map(size).max() ?? 0, image: image)
         var items: [Apple.MSL.Source.Item] = [.structure(state(all, memory: memory))]
         if !image.words.isEmpty, !all.helpers.isDisjoint(with: Shader.Compiler.Helper.loading) { items.append(image.item) }
         items += Shader.Compiler.Helper.needed(by: all.helpers).map { .function($0.function(memory)) }
@@ -243,6 +243,7 @@ extension Shader.Compiler.Unit {
             throw .signature(entry: entry.name)
         }
         var parameters: [Apple.MSL.Function.Parameter] = []
+        parameters.reserveCapacity(signature.parameters.count)
         for (place, value) in signature.parameters.enumerated() {
             guard let kind = value.metal else { throw .value(value, function: entry.index) }
             parameters.append(.init(kind, "p\(place)"))
@@ -318,6 +319,7 @@ extension Shader.Compiler.Unit {
         // WHY: A kernel that stores single bytes in a buffer is written again with `heap` atomic.
         for atomic in [false, true] {
             functions = []
+            functions.reserveCapacity(order.count)
             helpers = []
             arrays = [:]
             surface = false
@@ -380,6 +382,7 @@ extension Shader.Compiler.Unit {
     /// The globals' first values.
     private func starting(_ memory: Shader.Compiler.Memory) -> [W3C.WGSL.Statement] {
         var body: [W3C.WGSL.Statement] = []
+        body.reserveCapacity(module.globals.count)
         for (place, global) in module.globals.enumerated() {
             let value: W3C.WGSL.Expression
             if place == 0, memory.size > 0 {

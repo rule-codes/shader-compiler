@@ -66,7 +66,9 @@ extension Shader.Compiler.WGSL.Body {
         locals = signature.parameters + function.locals
         results = signature.results
         var parameters: [W3C.WGSL.Function.Parameter] = []
+        parameters.reserveCapacity(locals.count)
         var head: [W3C.WGSL.Statement] = []
+        head.reserveCapacity(locals.count + 1)
         for (number, value) in locals.enumerated() {
             let kind = try kind(value)
             if numbering[index]?[number] != nil {
@@ -415,6 +417,7 @@ extension Shader.Compiler.WGSL.Body {
         let its = surveyed[callee]?.fixed ?? []
         let called = Shader.Compiler.Key(index: callee, constants: key.constants.intersection(its))
         var given: [W3C.WGSL.Expression] = []
+        given.reserveCapacity(arguments.count)
         for (place, argument) in arguments.enumerated() {
             given.append(numbering[callee]?[place] != nil ? try buffer(argument) : argument)
         }
@@ -611,6 +614,7 @@ extension Shader.Compiler.WGSL.Body {
 
     mutating func kept(_ expressions: [W3C.WGSL.Expression]) -> [W3C.WGSL.Expression] {
         var all: [W3C.WGSL.Expression] = []
+        all.reserveCapacity(expressions.count)
         for expression in expressions { all.append(kept(expression)) }
         return all
     }
@@ -720,6 +724,7 @@ extension Shader.Compiler.WGSL.Body {
             // WHY: Values in the stack lie at multiples of four bytes.
             let words = (0..<UInt32(whole) / 4).map { $0 * 4 }
             var values: [W3C.WGSL.Expression] = []
+            values.reserveCapacity(words.count)
             for place in words {
                 guard copying else {
                     values.append(.u32(0))
