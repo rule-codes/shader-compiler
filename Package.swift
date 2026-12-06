@@ -22,6 +22,7 @@ let package = Package(
                 .product(name: "W3C WebAssembly", package: "w3c-webassembly"),
                 .product(name: "W3C WGSL", package: "w3c-wgsl"),
                 .product(name: "Binary", package: "binary"),
+                .product(name: "Byte", package: "byte"),
             ]
         ),
         .testTarget(
