@@ -6,7 +6,6 @@ import Testing
 extension `Shader.Compiler Tests` {
     @Suite
     struct Image {
-        /// A module of two data segments: Swift's module hash at 1024, then four bytes at 2048.
         static func module(named: Bool) -> W3C.WebAssembly.Module {
             var module = W3C.WebAssembly.Module()
             module.data = [

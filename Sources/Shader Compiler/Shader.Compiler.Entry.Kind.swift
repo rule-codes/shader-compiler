@@ -1,7 +1,6 @@
 internal import Shader
 
 extension Shader.Compiler.Entry {
-    /// What an entry is, by the prefix of the name it is exported under.
     enum Kind {
         case kernel
 

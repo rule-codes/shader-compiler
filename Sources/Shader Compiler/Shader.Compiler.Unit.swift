@@ -5,21 +5,15 @@ internal import W3C_WGSL
 internal import W3C_WebAssembly
 
 extension Shader.Compiler {
-    /// A module being written.
     struct Unit {
         let module: W3C.WebAssembly.Module
         let entries: [Entry]
-        /// The functions written so far, in the order they were reached.
         var written: [Apple.MSL.Function] = []
-        /// What each function uses as first written, with all it reaches.
         var surveyed: [Int: Use] = [:]
         var uses: [Key: Use] = [:]
-        /// The parameters of each function that number a buffer, which the text hands over as pointers.
         var numbering: [Int: [Int: Access]] = [:]
-        /// How many bytes of stack a function and those it calls take.
         var depths: [Key: Int] = [:]
         var reaching: Set<Int> = []
-        /// The functions in the order they were written, each after those it calls.
         var order: [Shader.Compiler.Key] = []
         let image: Image
 
@@ -35,13 +29,11 @@ extension Shader.Compiler.Unit {
     static let state = Apple.MSL.Expression.name("s")
     static let stateKind = Apple.MSL.Kind.reference(.structure("Shader_State"), .thread)
 
-    /// The value the stack starts from.
     var top: Int32 {
         guard case .i32(let value)? = module.globals.first?.initial.first else { return 0 }
         return value
     }
 
-    /// Finds what a function and all it reaches use, and which parameters number buffers.
     private mutating func survey(_ index: Int) throws(Shader.Compiler.Error) {
         guard surveyed[index] == nil else { return }
         guard reaching.insert(index).inserted else { throw .recursion(function: index) }
@@ -59,7 +51,6 @@ extension Shader.Compiler.Unit {
         reaching.remove(index)
     }
 
-    /// Writes a function and all it reaches, callees first.
     private mutating func reach(_ key: Shader.Compiler.Key) throws(Shader.Compiler.Error) {
         guard uses[key] == nil else { return }
         var body = Shader.Compiler.Body(module: module, key: key, numbering: numbering, surveyed: surveyed)
@@ -78,22 +69,18 @@ extension Shader.Compiler.Unit {
         order.append(key)
     }
 
-    /// An entry's function, with the buffers it only reads at places known beforehand.
     func key(_ entry: Shader.Compiler.Entry) -> Shader.Compiler.Key {
         guard entry.kind == .kernel, let use = surveyed[entry.index] else { return .init(index: entry.index) }
         return .init(index: entry.index, constants: use.fixed.subtracting(use.reads).subtracting(use.writes))
     }
 
-    /// How many bytes of stack an entry takes.
     func size(_ entry: Shader.Compiler.Entry) -> Int { ((depths[key(entry)] ?? 0) + 15) & ~15 }
 
-    /// Finds what every entry reaches and uses, and writes each function once.
     mutating func analyse() throws(Shader.Compiler.Error) {
         for entry in entries { try survey(entry.index) }
         for entry in entries { try reach(key(entry)) }
     }
 
-    /// The whole text.
     mutating func source() throws(Shader.Compiler.Error) -> Apple.MSL.Source {
         try analyse()
         var all = Shader.Compiler.Use()
@@ -137,7 +124,6 @@ extension Shader.Compiler.Unit {
         return .init(name: "Shader_State", members: members)
     }
 
-    /// The statements that make a state, with the buffers a kernel is handed.
     private func making(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) -> [Apple.MSL.Statement] {
         var statements: [Apple.MSL.Statement] = [.declare(.structure("Shader_State"), "s", nil)]
         let size = size(entry)
@@ -148,7 +134,6 @@ extension Shader.Compiler.Unit {
         for (place, global) in module.globals.enumerated() {
             let value: Apple.MSL.Expression
             if place == 0, memory.size > 0 {
-                // WHY: The stack begins where the entry's own words end.
                 statements.append(.assign(.member(Self.state, "g0"), .convert(.int, [.uint(UInt32(bitPattern: memory.bottom) + UInt32(size))])))
                 continue
             }
@@ -175,13 +160,10 @@ extension Shader.Compiler.Unit {
         return statements
     }
 
-    /// A vector one stage hands the next at a place: of `float`, or of `uint` where it is not interpolated.
     private static func member(_ place: Int32, _ flat: Bool) -> Apple.MSL.Structure.Member {
         .init(.vector(flat ? .uint : .float, 4), flat ? "f\(place)" : "v\(place)", at: .place(Int(place), flat: flat))
     }
 
-    /// The buffers, textures and sampler an entry is handed. Texture 0 is the surface a kernel writes, so the
-    /// texture bound at a number is one further.
     private func bound(_ use: Shader.Compiler.Use) -> [Apple.MSL.Function.Parameter] {
         var parameters: [Apple.MSL.Function.Parameter] = use.reads.union(use.writes).union(use.constants).sorted().map { index in
             let kind: Apple.MSL.Kind =
@@ -194,7 +176,6 @@ extension Shader.Compiler.Unit {
         return parameters
     }
 
-    /// A vertex stage: the structure it gives, and its function.
     private func vertex(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) throws(Shader.Compiler.Error) -> [Apple.MSL.Source.Item] {
         guard use.position, use.writes.isEmpty, use.stores.isEmpty, !use.surface, !use.lanes else { throw .stage(entry: entry.exported) }
         let name = "Shader_Handed_\(entry.name)"
@@ -208,7 +189,6 @@ extension Shader.Compiler.Unit {
         return [.structure(structure), .function(.init(role: .vertex, result: .structure(name), name: "vertex_\(entry.name)", parameters: parameters, body: body))]
     }
 
-    /// A fragment stage: the structure it takes, and its function.
     private func fragment(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) throws(Shader.Compiler.Error) -> [Apple.MSL.Source.Item] {
         guard use.results == [0, 1, 2, 3], use.writes.isEmpty, use.stores.isEmpty, !use.surface, !use.lanes else { throw .stage(entry: entry.exported) }
         let name = "Shader_Taken_\(entry.name)"
@@ -271,7 +251,6 @@ extension Shader.Compiler.Unit {
 }
 
 extension W3C.WebAssembly.Value {
-    /// The type that holds such a value, or nil where there is none.
     var metal: Apple.MSL.Kind? {
         switch self {
         case .i32: .int
@@ -284,7 +263,6 @@ extension W3C.WebAssembly.Value {
 
 extension Shader.Compiler.Unit {
 
-    /// Each kernel's text in WGSL, by its name.
     mutating func wgsl() throws(Shader.Compiler.Error) -> [String: W3C.WGSL.Source] {
         try analyse()
         var texts: [String: W3C.WGSL.Source] = [:]
@@ -295,7 +273,6 @@ extension Shader.Compiler.Unit {
         return texts
     }
 
-    /// The functions a key reaches, itself with them.
     private func reached(from root: Shader.Compiler.Key) -> Set<Shader.Compiler.Key> {
         var reached: Set<Shader.Compiler.Key> = []
         var waiting = [root]
@@ -309,14 +286,12 @@ extension Shader.Compiler.Unit {
     private func wgsl(_ entry: Shader.Compiler.Entry) throws(Shader.Compiler.Error) -> W3C.WGSL.Source {
         let root = key(entry)
         let reached = reached(from: root)
-        // WHY: A kernel's stack ends where the module's begins, and is as deep as the kernel's calls go.
         let memory = Shader.Compiler.Memory(top: top, size: size(entry), image: image)
         var functions: [W3C.WGSL.Function] = []
         var helpers: Set<Shader.Compiler.WGSL.Helper> = []
         var arrays: [Int32: Int32] = [:]
         var surface = false
         var bytes = false
-        // WHY: A kernel that stores single bytes in a buffer is written again with `heap` atomic.
         for atomic in [false, true] {
             functions = []
             functions.reserveCapacity(order.count)
@@ -379,14 +354,12 @@ extension Shader.Compiler.Unit {
         return W3C.WGSL.Source(items)
     }
 
-    /// The globals' first values.
     private func starting(_ memory: Shader.Compiler.Memory) -> [W3C.WGSL.Statement] {
         var body: [W3C.WGSL.Statement] = []
         body.reserveCapacity(module.globals.count)
         for (place, global) in module.globals.enumerated() {
             let value: W3C.WGSL.Expression
             if place == 0, memory.size > 0 {
-                // WHY: The stack begins where the entry's own words end.
                 value = .i32(Int32(bitPattern: UInt32(bitPattern: memory.bottom) &+ UInt32(memory.size)))
             } else {
                 switch global.initial.first {
@@ -401,7 +374,6 @@ extension Shader.Compiler.Unit {
         return body
     }
 
-    /// A vertex stage's entry point, and the structure it gives: the position, and what it hands on at each place.
     private func vertex(
         _ entry: Shader.Compiler.Entry,
         _ root: Shader.Compiler.Key,
@@ -428,7 +400,6 @@ extension Shader.Compiler.Unit {
         return [.structure(.init(name: "Shader_Handed", members: members)), .function(function)]
     }
 
-    /// A fragment stage's entry point: the pixel's middle, what was handed on at each place, and the colour given.
     private func fragment(
         _ entry: Shader.Compiler.Entry,
         _ root: Shader.Compiler.Key,
@@ -445,7 +416,6 @@ extension Shader.Compiler.Unit {
         return .init(stage: .fragment, result: .vector(.f32, 4), given: .location(0), name: entry.exported, parameters: parameters, body: body)
     }
 
-    /// The entry point: the grid's place, the globals' first values, and the call.
     private func kernel(_ entry: Shader.Compiler.Entry, _ root: Shader.Compiler.Key, _ memory: Shader.Compiler.Memory, lanes: Bool) -> W3C.WGSL.Function {
         let id = W3C.WGSL.Expression.name("id")
         let grid = W3C.WGSL.Expression.member(.name(Shader.Compiler.WGSL.dispatch), "grid")
@@ -455,7 +425,6 @@ extension Shader.Compiler.Unit {
             .binary(.member(id, "y"), .atLeast, .member(grid, "y"))
         )
         var body: [W3C.WGSL.Statement] = [.if(outside, [.return(nil)])]
-        // WHY: A kernel's lanes are one, so a kernel that tells its lanes apart does a row's work in its first place alone.
         if lanes { body.append(.if(.binary(.member(id, "x"), .unequal, .u32(0)), [.return(nil)])) }
         body += starting(memory)
         body.append(.call(root.name, [.construct(.i32, [.member(id, "x")]), .construct(.i32, [.member(id, "y")])]))

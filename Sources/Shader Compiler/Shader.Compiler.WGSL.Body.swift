@@ -3,15 +3,11 @@ internal import W3C_WGSL
 internal import W3C_WebAssembly
 
 extension Shader.Compiler.WGSL {
-    /// A function being written in WGSL, as `Shader.Compiler.Body` writes it in Metal's language: the stack of its
-    /// values becomes names and constants, and its blocks become loops left by `break`, with a number that says
-    /// which of those around them a branch leaves.
     struct Body {
 
         let module: W3C.WebAssembly.Module
         let key: Shader.Compiler.Key
         let surveyed: [Int: Shader.Compiler.Use]
-        /// The parameters of each function that number a buffer, which the text hands over as the buffer's place.
         let numbering: [Int: [Int: Shader.Compiler.Access]]
         var locals: [W3C.WebAssembly.Value] = []
         var results: [W3C.WebAssembly.Value] = []
@@ -20,22 +16,14 @@ extension Shader.Compiler.WGSL {
         var made = 0
         var blocks: UInt32 = 0
         var branches = false
-        /// The helpers the function calls, and the arrays a place keeps apart, by number, with how many words each has.
         var helpers: Set<Shader.Compiler.WGSL.Helper> = []
         var arrays: [Int32: Int32] = [:]
         var surface = false
-        /// The locals known to hold a constant here.
         var fixed: [Int: Int32] = [:]
-        /// Whether the function is an entry, whose parameters a kernel's grid gives.
         var entry = false
-        /// Whether `heap` is read and written by atomic operations, as it is where a kernel stores single bytes in
-        /// a buffer, so that places beside each other do not lose each other's bytes of a word.
         var atomic = false
-        /// Whether the function stores a single byte in a buffer.
         var bytes = false
-        /// The entry the function is written for when that is a stage that draws, which writes no buffer.
         var stage: String?
-        /// The names that hold an address in the stack here.
         var stacked: Set<String> = []
 
         init(
@@ -74,7 +62,6 @@ extension Shader.Compiler.WGSL.Body {
             if numbering[index]?[number] != nil {
                 parameters.append(.init(.u32, "l\(number)"))
             } else if number < signature.parameters.count {
-                // WHY: A parameter does not change in WGSL: a local takes its value.
                 parameters.append(.init(kind, "p\(number)"))
                 head.append(.var(kind, "l\(number)", .name("p\(number)")))
             } else {
@@ -124,7 +111,6 @@ extension Shader.Compiler.WGSL.Body {
         return entry.expression
     }
 
-    /// Forgets what locals hold.
     mutating func forget(_ locals: Set<Int>) {
         for local in locals {
             fixed[local] = nil
@@ -132,24 +118,20 @@ extension Shader.Compiler.WGSL.Body {
         }
     }
 
-    /// Whether an expression is an address in the stack.
     func stacked(_ expression: W3C.WGSL.Expression) -> Bool {
         if case .name(let name) = expression { stacked.contains(name) } else { false }
     }
 
-    /// Puts an expression on the stack as it stands: a constant, or a name that does not change.
     mutating func push(_ value: W3C.WebAssembly.Value, _ expression: W3C.WGSL.Expression) {
         stack.append(.init(value: value, expression: expression))
     }
 
-    /// Works an expression out now, and puts the name of its value on the stack.
     mutating func make(_ value: W3C.WebAssembly.Value, _ expression: W3C.WGSL.Expression, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
         made += 1
         out.append(.let("t\(made)", expression))
         push(value, .name("t\(made)"))
     }
 
-    /// Keeps the values of locals that stand on the stack by name, before they may change or a block opens.
     mutating func keep(local: Int? = nil, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
         for place in stack.indices {
             guard case .name(let name) = stack[place].expression, name.hasPrefix("l"), local.map({ name == "l\($0)" }) ?? true else { continue }
@@ -160,13 +142,11 @@ extension Shader.Compiler.WGSL.Body {
         }
     }
 
-    /// Writes instructions and says whether what follows them is never reached.
     mutating func write(_ instructions: [W3C.WebAssembly.Instruction], into out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) -> Bool {
         for instruction in instructions where try step(instruction, &out) { return true }
         return false
     }
 
-    /// Writes one instruction and says whether what follows it is never reached.
     private mutating func step(_ instruction: W3C.WebAssembly.Instruction, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) -> Bool {
         switch instruction {
         case .block(let block, let body): return try open(block, body, &out) { unit, out throws(Shader.Compiler.Error) in try unit.write(body, into: &out) }
@@ -234,7 +214,6 @@ extension Shader.Compiler.WGSL.Body {
         return true
     }
 
-    /// Hands the innermost block's result over.
     private mutating func give(_ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
         guard let result = frames.last?.result else { return }
         out.append(.assign(.name(result.name), try pop(result.value)))
@@ -273,13 +252,11 @@ extension Shader.Compiler.WGSL.Body {
         if !ended { try give(&inner) }
         stack.removeLast(stack.count - height)
         guard let frame = frames.popLast() else { throw .malformed(function: index) }
-        // WHY: A block is a loop that its end leaves; a loop goes round again from its end.
         if !loop || !ended { inner.append(.break) }
         out.append(.loop(inner))
         if frame.named, !loop {
             out.append(.if(.binary(Self.target, .equal, .u32(id)), [.assign(Self.target, .u32(0))]))
         }
-        // WHY: A branch to a block further out goes on from here.
         if let around = frames.last, frames.contains(where: \.named) {
             let goes: [W3C.WGSL.Statement] =
                 around.loop && around.named
@@ -292,7 +269,6 @@ extension Shader.Compiler.WGSL.Body {
         return false
     }
 
-    /// Leaves for a label.
     private mutating func branch(_ label: Int, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
         guard label <= frames.count else { throw .malformed(function: index) }
         if label == frames.count {
@@ -319,7 +295,6 @@ extension Shader.Compiler.WGSL.Body {
 }
 
 extension Shader.Compiler.WGSL.Body {
-    /// Writes an instruction that neither opens a block nor leaves one.
     mutating func plain(_ instruction: W3C.WebAssembly.Instruction, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
         switch instruction {
         case .nop: break
@@ -385,7 +360,6 @@ extension Shader.Compiler.WGSL.Body {
         }
     }
 
-    /// A call of a helper, which the text then holds.
     mutating func call(_ helper: Shader.Compiler.WGSL.Helper, _ arguments: [W3C.WGSL.Expression]) -> W3C.WGSL.Expression {
         helpers.insert(helper)
         return .call(helper.rawValue, arguments)
@@ -428,7 +402,6 @@ extension Shader.Compiler.WGSL.Body {
         }
     }
 
-    /// The number a constant is.
     static func number(_ expression: W3C.WGSL.Expression?) -> Int32? {
         guard case .i32(let number)? = expression else { return nil }
         return number
@@ -439,7 +412,6 @@ extension Shader.Compiler.WGSL.Body {
         return number
     }
 
-    /// The place in `heap` of the buffer a number stands for: by a constant number, or as a parameter hands it over.
     private func buffer(_ expression: W3C.WGSL.Expression?) throws(Shader.Compiler.Error) -> W3C.WGSL.Expression {
         if let number = Self.number(expression) {
             guard (0..<Int32(Shader.Compiler.WGSL.buffers)).contains(number) else { throw .constant(function: index) }
@@ -451,7 +423,6 @@ extension Shader.Compiler.WGSL.Body {
         return .name(name)
     }
 
-    /// The word of a buffer at a byte offset.
     private mutating func word(_ memory: W3C.WGSL.Expression, _ offset: W3C.WGSL.Expression, plus: UInt32 = 0, _ out: inout [W3C.WGSL.Statement]) -> W3C.WGSL.Expression {
         let at: W3C.WGSL.Expression
         if let number = Self.number(offset) {
@@ -463,23 +434,19 @@ extension Shader.Compiler.WGSL.Body {
         return .element(.name(Shader.Compiler.WGSL.heap), at)
     }
 
-    /// A word of `heap` as it is read.
     private func read(_ place: W3C.WGSL.Expression) -> W3C.WGSL.Expression {
         atomic ? .call("atomicLoad", [.unary(.address, place)]) : place
     }
 
-    /// A word of `heap` given a value.
     private func write(_ place: W3C.WGSL.Expression, _ value: W3C.WGSL.Expression) -> W3C.WGSL.Statement {
         atomic ? .call("atomicStore", [.unary(.address, place), value]) : .assign(place, value)
     }
 
-    /// Which of a vector's four components a constant names.
     private func component(_ expression: W3C.WGSL.Expression?) throws(Shader.Compiler.Error) -> W3C.WGSL.Expression {
         guard let number = Self.number(expression), (0..<4).contains(number) else { throw .constant(function: index) }
         return .u32(UInt32(number))
     }
 
-    /// The texture bound at a constant number.
     private func texture(_ expression: W3C.WGSL.Expression?) throws(Shader.Compiler.Error) -> W3C.WGSL.Expression {
         let number = try constant(expression)
         guard (0..<Int32(Shader.Compiler.WGSL.textures)).contains(number) else { throw .constant(function: index) }
@@ -573,7 +540,6 @@ extension Shader.Compiler.WGSL.Body {
             let number = try constant(arguments[0])
             out.append(.assign(.element(.name("shader_local\(number)"), Shader.Compiler.WGSL.unsigned(arguments[1])), Shader.Compiler.WGSL.unsigned(arguments[2])))
 
-        // WHY: A kernel's lanes are one: each place of a row's grid does the row's work alone.
         case ("shader", "lane", 0): push(.i32, .i32(0))
         case ("shader", "lanes", 0): push(.i32, .i32(1))
         case ("shader", "barrier", 0): break
@@ -605,8 +571,6 @@ extension Shader.Compiler.WGSL.Body {
         }
     }
 
-    /// An `f32` operand as it is, but a constant read at run time, so that no call on constants alone is worked
-    /// out when the text is compiled.
     mutating func kept(_ expression: W3C.WGSL.Expression) -> W3C.WGSL.Expression {
         guard case .f32 = expression else { return expression }
         return call(.keepFloat, [expression])
@@ -621,19 +585,16 @@ extension Shader.Compiler.WGSL.Body {
 }
 
 extension Shader.Compiler.WGSL.Body {
-    /// The word at an address, which is checked unless it is known to lie in the stack.
     private mutating func word(_ base: W3C.WGSL.Expression, _ offset: UInt32) -> W3C.WGSL.Expression {
         call(stacked(base) ? .loadStack : .load, [at(base, offset)])
     }
 
-    /// An address, with a constant added.
     private func at(_ base: W3C.WGSL.Expression, _ offset: UInt32) -> W3C.WGSL.Expression {
         if let number = Self.number(base) { return .u32(UInt32(bitPattern: number) &+ offset) }
         let base = Shader.Compiler.WGSL.unsigned(base)
         return offset == 0 ? base : .binary(base, .plus, .u32(offset))
     }
 
-    /// The bytes at an address as one number, lowest first.
     private mutating func bytes(_ count: UInt32, _ base: W3C.WGSL.Expression, _ address: W3C.WebAssembly.Instruction.Address) -> W3C.WGSL.Expression {
         if count == 4, address.alignment >= 2 { return word(base, address.offset) }
         let bytes = (0..<count).map { place in
@@ -643,7 +604,6 @@ extension Shader.Compiler.WGSL.Body {
         return bytes.dropFirst().reduce(bytes.first ?? .u32(0)) { .binary($0, .or, $1) }
     }
 
-    /// The low bits of a word as a signed number, its sign carried up.
     private static func extended(_ bits: W3C.WGSL.Expression, _ width: UInt32) -> W3C.WGSL.Expression {
         .binary(.bitcast(.i32, .binary(bits, .left, .u32(32 - width))), .right, .u32(32 - width))
     }
@@ -710,18 +670,15 @@ extension Shader.Compiler.WGSL.Body {
         }
     }
 
-    /// Copies bytes or fills them with one.
     mutating func fill(_ out: inout [W3C.WGSL.Statement], copying: Bool) throws(Shader.Compiler.Error) {
         let count = try pop(.i32)
         let from = try pop(.i32)
         let to = try pop(.i32)
-        // WHY: A copy that reaches over itself would have to run backwards.
         made += 1
         let name = W3C.WGSL.Expression.name("t\(made)")
         out.append(.var(.u32, "t\(made)", .u32(0)))
         func place(_ base: W3C.WGSL.Expression) -> W3C.WGSL.Expression { .binary(Shader.Compiler.WGSL.unsigned(base), .plus, name) }
         if let whole = Self.number(count), whole % 4 == 0, whole <= 512, copying ? stacked(from) && stacked(to) : Self.number(from) == 0 && stacked(to) {
-            // WHY: Values in the stack lie at multiples of four bytes.
             let words = (0..<UInt32(whole) / 4).map { $0 * 4 }
             var values: [W3C.WGSL.Expression] = []
             values.reserveCapacity(words.count)
@@ -801,7 +758,6 @@ extension Shader.Compiler.WGSL.Body {
         case .f32Floor: try floatCall("floor", &out)
         case .f32Trunc: try floatCall("trunc", &out)
 
-        // WHY: WebAssembly's nearest and WGSL's round both take a half to the even neighbour.
         case .f32Nearest: try floatCall("round", &out)
         case .f32Sqrt: try floatCall("sqrt", &out)
         case .f32Add: try floating(&out) { .binary($0, .plus, $1) }
@@ -847,7 +803,6 @@ extension Shader.Compiler.WGSL.Body {
         try make(.f32, worked(first, second), &out)
     }
 
-    /// An `i32` operand as it is, but a constant read at run time.
     private mutating func keptNarrow(_ expression: W3C.WGSL.Expression) -> W3C.WGSL.Expression {
         guard case .i32 = expression else { return expression }
         return call(.keep, [expression])
@@ -915,7 +870,6 @@ extension Shader.Compiler.WGSL.Body {
         if address { stacked.insert("t\(made)") }
     }
 
-    /// What an operation on two constants gives, as WebAssembly works it, or nil where it would trap.
     private static func worked(_ numeric: W3C.WebAssembly.Instruction.Numeric, _ a: Int32, _ b: Int32) -> Int32? {
         let x = UInt32(bitPattern: a)
         let y = UInt32(bitPattern: b)

@@ -7,7 +7,6 @@ extension `Shader.Compiler Tests` {
     typealias Module = W3C.WebAssembly.Module
     typealias Instruction = W3C.WebAssembly.Instruction
 
-    /// A module of one exported function, over the shader's load and store.
     static func module(
         _ name: String,
         _ signature: W3C.WebAssembly.Signature,

@@ -2,7 +2,6 @@ internal import Shader
 internal import W3C_WebAssembly
 
 extension Shader.Compiler {
-    /// An exported function the text must offer.
     struct Entry {
         var kind: Kind
         var name: String
@@ -11,7 +10,6 @@ extension Shader.Compiler {
 }
 
 extension Shader.Compiler.Entry {
-    /// The module's entries, by name.
     static func entries(of module: W3C.WebAssembly.Module) throws(Shader.Compiler.Error) -> [Self] {
         var entries: [Self] = []
         entries.reserveCapacity(module.exports.count)
@@ -37,7 +35,6 @@ extension Shader.Compiler.Entry {
 }
 
 extension Shader.Compiler.Entry {
-    /// The entry's name with its kind before it, as the module exports it.
     var exported: String {
         switch kind {
         case .kernel: "kernel_\(name)"
@@ -47,6 +44,5 @@ extension Shader.Compiler.Entry {
         }
     }
 
-    /// Whether the entry is a stage that draws.
     var draws: Bool { kind == .vertex || kind == .fragment }
 }

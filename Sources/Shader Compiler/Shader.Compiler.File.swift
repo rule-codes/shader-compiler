@@ -1,15 +1,7 @@
 public import Shader
 
 extension Shader.Compiler {
-    /// A generated Swift file that carries kernels' text, and says in its first line what it is made from:
-    ///
-    ///     // rule shader: Picture Shader, Picture.Renderer.Metal.kernels, Metal && canImport(Metal)
-    ///     // rule shader (WGSL): Picture Shader, Picture.Renderer.WebGPU.kernels
-    ///
-    /// Its second line, `// swift-format-ignore-file`, keeps the formatter off it.
-    /// the language when it is not Metal's, the target, the static constant the text is bound to, and the condition
-    /// it is compiled under, if any. Metal's text is one string; WGSL's is a module for each kernel, by its name.
-    public struct File: Sendable, Hashable {
+    @frozen public struct File: Sendable, Hashable {
         public var language: Shader.Compiler.Language
         public var target: String
         public var constant: String
@@ -27,10 +19,8 @@ extension Shader.Compiler {
 extension Shader.Compiler.File {
     private static let mark = "// rule shader"
 
-    /// The file is generated: swift-format leaves it as it is written.
     private static let formatting = "// swift-format-ignore-file"
 
-    /// What a file says it is made from, or nil when it is not a generated one.
     public init?(reading contents: String) {
         let line = contents.prefix { $0 != "\n" }
         guard line.hasPrefix(Self.mark) else { return nil }
@@ -51,14 +41,12 @@ extension Shader.Compiler.File {
         self.init(language: language, target: parts[0], constant: parts[1], condition: parts.count == 3 ? parts[2] : nil)
     }
 
-    /// The file's contents, carrying Metal's text.
     public func contents(_ text: String) -> String {
         contents(type: nil) { indent in
             ["\(indent)    package static let \(name) = #\"\"\""] + Self.lines(text, "\(indent)        ") + ["\(indent)        \"\"\"#"]
         }
     }
 
-    /// The file's contents, carrying WGSL's modules, by kernel.
     public func contents(_ texts: [String: String]) -> String {
         contents(type: "[Swift.String: Swift.String]") { indent in
             var lines = ["\(indent)    package static let \(name): [Swift.String: Swift.String] = ["]

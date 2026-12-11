@@ -3,7 +3,6 @@ internal import Shader
 internal import W3C_WebAssembly
 
 extension Shader.Compiler.Body {
-    /// An integer operation's width and its types.
     struct Width {
         var value: W3C.WebAssembly.Value
         var signed: Apple.MSL.Kind

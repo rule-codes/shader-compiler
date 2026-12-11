@@ -2,7 +2,6 @@ internal import Shader
 internal import W3C_WGSL
 
 extension Shader.Compiler.WGSL {
-    /// A function of the text's own that others are written with.
     enum Helper: String, CaseIterable, Comparable {
         case load = "shader_load"
         case loadStack = "shader_load_stack"
@@ -12,10 +11,7 @@ extension Shader.Compiler.WGSL {
         case storeByte = "shader_store_byte"
         case least = "shader_min"
         case most = "shader_max"
-        /// An `f32` of bits, read at run time: a NaN or an infinity, which have no literal.
         case float = "shader_f32"
-        /// A number as it is, read at run time, so that an operation on constants is not worked out when the text
-        /// is compiled, where one that overflows is an error.
         case keep = "shader_keep"
         case keepFloat = "shader_keep_f32"
         case round = "shader_round"
@@ -42,7 +38,6 @@ extension Shader.Compiler.WGSL.Helper {
 
     static let loading: Set<Self> = [.load, .loadByte, .storeByte]
 
-    /// The helpers wanted and those they call, each after what it calls.
     static func needed(by wanted: Set<Self>) -> [Self] {
         var all = wanted
         if all.contains(.loadByte) || all.contains(.storeByte) { all.insert(.load) }
@@ -68,7 +63,6 @@ extension Shader.Compiler.WGSL.Helper {
         func high(_ e: W3C.WGSL.Expression) -> W3C.WGSL.Expression { .member(e, "y") }
         func pair(_ low: W3C.WGSL.Expression, _ high: W3C.WGSL.Expression) -> W3C.WGSL.Expression { .construct(wide, [low, high]) }
         func choose(_ no: W3C.WGSL.Expression, _ yes: W3C.WGSL.Expression, _ condition: W3C.WGSL.Expression) -> W3C.WGSL.Expression { .call("select", [no, yes, condition]) }
-        /// Where an address lies in an array of words that begins at another.
         func place(_ start: Int32) -> W3C.WGSL.Expression {
             .binary(.binary(at, .minus, .u32(UInt32(bitPattern: start))), .right, .u32(2))
         }
@@ -130,7 +124,6 @@ extension Shader.Compiler.WGSL.Helper {
         case .keepFloat: return inner(.f32, [.init(.f32, "a")], [.return(a)])
 
         case .round:
-            // WHY: Halves away from zero, as C's roundf.
             let whole = W3C.WGSL.Expression.call("trunc", [a])
             return inner(
                 .f32,
@@ -232,7 +225,6 @@ extension Shader.Compiler.WGSL.Helper {
             return inner(wide, [.init(.i32, "a")], [.return(pair(.bitcast(.u32, a), .bitcast(.u32, .binary(a, .right, .u32(31)))))])
 
         case .truncateUnsigned:
-            // WHY: The integer part, held within the range, as wasm's saturating conversion: NaN gives zero.
             let whole = W3C.WGSL.Expression.call("trunc", [a])
             return inner(
                 wide,

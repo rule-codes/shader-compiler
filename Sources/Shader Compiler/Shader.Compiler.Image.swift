@@ -5,7 +5,6 @@ internal import Shader
 internal import W3C_WebAssembly
 
 extension Shader.Compiler {
-    /// The data a module starts with, as words from the first address any lies at, but for Swift's module hashes.
     struct Image {
         var start: Int32 = 0
         var words: [UInt32] = []
@@ -40,13 +39,8 @@ extension Shader.Compiler.Image {
 }
 
 extension Shader.Compiler.Image {
-    /// The name of the data Swift writes into every object it compiles: a hash of the object's LLVM module, taken over
-    /// the paths of its build. No kernel reads it, and in the image it would make the kernels differ from one checkout
-    /// of the same source to another.
     static let hash = ".swift_modhash"
 
-    /// The indices of the module's data segments named `name`, from the data segment names of its name section
-    /// (subsection 9 of WebAssembly's extended name section); none when the module keeps no names.
     static func segments(named name: String, in module: W3C.WebAssembly.Module) -> Set<Int> {
         var found: Set<Int> = []
         for section in module.custom where section.name == "name" {
@@ -66,7 +60,6 @@ extension Shader.Compiler.Image {
         return found
     }
 
-    /// An unsigned number of WebAssembly's encoding, or nil where the bytes hold none.
     private static func number(_ bytes: inout ArraySlice<Byte>) -> Int? {
         do throws(Binary.LEB128.Error) {
             return Int(try Binary.LEB128.Unsigned<UInt32>().parse(&bytes))

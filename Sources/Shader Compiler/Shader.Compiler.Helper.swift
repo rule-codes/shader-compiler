@@ -2,7 +2,6 @@ internal import Apple_Metal_Shading_Language
 internal import Shader
 
 extension Shader.Compiler {
-    /// A function of the text's own that others are written with.
     enum Helper: String, CaseIterable, Comparable {
         case load = "shader_load"
         case loadStack = "shader_load_stack"
@@ -20,7 +19,6 @@ extension Shader.Compiler.Helper {
 
     static let loading: Set<Self> = [.load, .loadByte, .storeByte]
 
-    /// The helpers wanted and those they call, each after what it calls.
     static func needed(by wanted: Set<Self>) -> [Self] {
         var all = wanted
         if all.contains(.loadByte) || all.contains(.storeByte) { all.insert(.load) }
@@ -37,7 +35,6 @@ extension Shader.Compiler.Helper {
         func inner(_ result: Apple.MSL.Kind, _ parameters: [Apple.MSL.Function.Parameter], _ body: [Apple.MSL.Statement]) -> Apple.MSL.Function {
             .init(role: .inline, result: result, name: rawValue, parameters: parameters, body: body)
         }
-        /// Where an address lies in an array of words that begins at another.
         func place(_ start: Int32) -> Apple.MSL.Expression {
             .binary(.binary(at, .minus, .uint(UInt32(bitPattern: start))), .right, .uint(2))
         }

@@ -1,7 +1,6 @@
 internal import W3C_WebAssembly
 
 extension [W3C.WebAssembly.Instruction] {
-    /// Every instruction, those in blocks with them.
     private func each(_ body: (Element) -> Void) {
         for instruction in self {
             body(instruction)
@@ -17,14 +16,12 @@ extension [W3C.WebAssembly.Instruction] {
         }
     }
 
-    /// The functions called.
     var callees: Set<Int> {
         var callees: Set<Int> = []
         each { if case .call(let callee) = $0 { callees.insert(callee) } }
         return callees
     }
 
-    /// The locals given another value.
     var assigned: Set<Int> {
         var assigned: Set<Int> = []
         each { instruction in

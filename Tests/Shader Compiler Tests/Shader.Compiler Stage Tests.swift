@@ -2,8 +2,6 @@ import Shader_Compiler
 import Testing
 
 extension `Shader.Compiler Tests` {
-    /// A module of a vertex stage that gives a position and hands on two vectors, a fragment stage that samples a
-    /// texture, and a kernel that reads a texture and writes another.
     static var stages: Module {
         var module = Module()
         module.types = [
