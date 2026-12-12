@@ -42,43 +42,106 @@ extension Shader.Compiler.File {
     }
 
     public func contents(_ text: String) -> String {
-        contents(type: nil) { indent in
-            ["\(indent)    package static let \(name) = #\"\"\""] + Self.lines(text, "\(indent)        ") + ["\(indent)        \"\"\"#"]
+        contents(type: nil, size: text.utf8.count) { indent, out in
+            out += indent
+            out += "    package static let "
+            out += name
+            out += " = #\"\"\"\n"
+            Self.append(text, indent, "        ", to: &out)
+            out += indent
+            out += "        \"\"\"#\n"
         }
     }
 
     public func contents(_ texts: [String: String]) -> String {
-        contents(type: "[Swift.String: Swift.String]") { indent in
-            var lines = ["\(indent)    package static let \(name): [Swift.String: Swift.String] = ["]
+        let size = texts.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count + 64 }
+        return contents(type: "[Swift.String: Swift.String]", size: size) { indent, out in
+            out += indent
+            out += "    package static let "
+            out += name
+            out += ": [Swift.String: Swift.String] = [\n"
             for (kernel, text) in texts.sorted(by: { $0.key < $1.key }) {
-                lines += ["\(indent)        \"\(kernel)\": #\"\"\""] + Self.lines(text, "\(indent)            ") + ["\(indent)            \"\"\"#,"]
+                out += indent
+                out += "        \""
+                out += kernel
+                out += "\": #\"\"\"\n"
+                Self.append(text, indent, "            ", to: &out)
+                out += indent
+                out += "            \"\"\"#,\n"
             }
-            return lines + ["\(indent)    ]"]
+            out += indent
+            out += "    ]\n"
         }
     }
 
-    private var name: String { constant.lastIndex(of: ".").map { String(constant[constant.index(after: $0)...]) } ?? constant }
-
-    private static func lines(_ text: String, _ indent: String) -> [String] {
-        text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? "" : "\(indent)\($0)" }
+    private var name: Substring {
+        constant.lastIndex(of: ".").map { constant[constant.index(after: $0)...] } ?? constant[...]
     }
 
-    private func contents(type: String?, _ body: (String) -> [String]) -> String {
-        let path = constant.split(separator: ".")
-        let holder = path.dropLast().joined(separator: ".")
+    private static func append(_ text: String, _ indent: String, _ inner: String, to out: inout String) {
+        var rest = text[...]
+        while true {
+            let end = rest.firstIndex(of: "\n") ?? rest.endIndex
+            let line = rest[..<end]
+            if !line.isEmpty {
+                out += indent
+                out += inner
+                out += line
+            }
+            out += "\n"
+            guard end < rest.endIndex else { return }
+            rest = rest[rest.index(after: end)...]
+        }
+    }
+
+    private func contents(type: String?, size: Int, _ body: (String, inout String) -> Void) -> String {
         let indent = condition == nil ? "" : "    "
-        let module = path.first.map(String.init) ?? constant
-        let label = language == .metal ? "" : " (\(language.rawValue))"
-        var said = Self.mark + label + ": " + target + ", " + constant
-        if let condition { said += ", " + condition }
-        var lines = [said]
-        lines.append(Self.formatting)
-        if let condition { lines.append("#if \(condition)") }
-        lines += ["\(indent)import \(module)", "", "\(indent)extension \(holder) {"]
-        lines += ["\(indent)    /// The kernels of \(target) in \(language.name)."]
-        lines += body(indent)
-        lines.append("\(indent)}")
-        if condition != nil { lines.append("#endif") }
-        return lines.joined(separator: "\n") + "\n"
+        let holder = constant.lastIndex(of: ".").map { constant[..<$0] } ?? ""
+        let module = constant.firstIndex(of: ".").map { constant[..<$0] } ?? constant[...]
+        var out = ""
+        out.reserveCapacity(512 + size + 2 * constant.utf8.count + target.utf8.count + (condition?.utf8.count ?? 0))
+        out += Self.mark
+        if language != .metal {
+            out += " ("
+            out += language.rawValue
+            out += ")"
+        }
+        out += ": "
+        out += target
+        out += ", "
+        out += constant
+        if let condition {
+            out += ", "
+            out += condition
+        }
+        out += "\n"
+        out += Self.formatting
+        out += "\n"
+        if let condition {
+            out += "#if "
+            out += condition
+            out += "\n"
+        }
+        out += indent
+        out += "import "
+        out += module
+        out += "\n\n"
+        out += indent
+        out += "extension "
+        out += holder
+        out += " {\n"
+        out += indent
+        out += "    /// The kernels of "
+        out += target
+        out += " in "
+        out += language.name
+        out += ".\n"
+        body(indent, &out)
+        out += indent
+        out += "}\n"
+        if condition != nil {
+            out += "#endif\n"
+        }
+        return out
     }
 }
