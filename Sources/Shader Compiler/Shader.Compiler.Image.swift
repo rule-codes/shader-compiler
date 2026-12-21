@@ -35,7 +35,7 @@ extension Shader.Compiler {
 extension Shader.Compiler.Image {
     static let name = "shader_image"
 
-    var item: Apple.MSL.Source.Item { .constants(.uint, Self.name, words.map { .uint($0) }) }
+    var item: Apple.MetalShadingLanguage.Source.Item { .constants(.uint, Self.name, words.map { .uint($0) }) }
 }
 
 extension Shader.Compiler.Image {

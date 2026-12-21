@@ -8,7 +8,7 @@ extension Shader.Compiler {
     struct Unit {
         let module: W3C.WebAssembly.Module
         let entries: [Entry]
-        var written: [Apple.MSL.Function] = []
+        var written: [Apple.MetalShadingLanguage.Function] = []
         var surveyed: [Int: Use] = [:]
         var uses: [Key: Use] = [:]
         var numbering: [Int: [Int: Access]] = [:]
@@ -26,8 +26,8 @@ extension Shader.Compiler {
 }
 
 extension Shader.Compiler.Unit {
-    static let state = Apple.MSL.Expression.name("s")
-    static let stateKind = Apple.MSL.Kind.reference(.structure("Shader_State"), .thread)
+    static let state = Apple.MetalShadingLanguage.Expression.name("s")
+    static let stateKind = Apple.MetalShadingLanguage.Kind.reference(.structure("Shader_State"), .thread)
 
     var top: Int32 {
         guard case .i32(let value)? = module.globals.first?.initial.first else { return 0 }
@@ -81,12 +81,12 @@ extension Shader.Compiler.Unit {
         for entry in entries { try reach(key(entry)) }
     }
 
-    mutating func source() throws(Shader.Compiler.Error) -> Apple.MSL.Source {
+    mutating func source() throws(Shader.Compiler.Error) -> Apple.MetalShadingLanguage.Source {
         try analyse()
         var all = Shader.Compiler.Use()
         for use in uses.values { all.formUnion(use) }
         let memory = Shader.Compiler.Memory(top: top, size: entries.lazy.map(size).max() ?? 0, image: image)
-        var items: [Apple.MSL.Source.Item] = [.structure(state(all, memory: memory))]
+        var items: [Apple.MetalShadingLanguage.Source.Item] = [.structure(state(all, memory: memory))]
         if !image.words.isEmpty, !all.helpers.isDisjoint(with: Shader.Compiler.Helper.loading) { items.append(image.item) }
         items += Shader.Compiler.Helper.needed(by: all.helpers).map { .function($0.function(memory)) }
         items += written.map { .function($0) }
@@ -99,11 +99,11 @@ extension Shader.Compiler.Unit {
             case .fragment: items += try fragment(entry, use, memory)
             }
         }
-        return Apple.MSL.Source(items)
+        return Apple.MetalShadingLanguage.Source(items)
     }
 
-    private func state(_ use: Shader.Compiler.Use, memory: Shader.Compiler.Memory) -> Apple.MSL.Structure {
-        var members: [Apple.MSL.Structure.Member] = []
+    private func state(_ use: Shader.Compiler.Use, memory: Shader.Compiler.Memory) -> Apple.MetalShadingLanguage.Structure {
+        var members: [Apple.MetalShadingLanguage.Structure.Member] = []
         if memory.size > 0 { members.append(.init(.pointer(.uint, .thread), "memory")) }
         members += module.globals.enumerated().map { place, global in
             .init(global.kind.value.metal ?? .uint, "g\(place)")
@@ -124,15 +124,15 @@ extension Shader.Compiler.Unit {
         return .init(name: "Shader_State", members: members)
     }
 
-    private func making(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) -> [Apple.MSL.Statement] {
-        var statements: [Apple.MSL.Statement] = [.declare(.structure("Shader_State"), "s", nil)]
+    private func making(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) -> [Apple.MetalShadingLanguage.Statement] {
+        var statements: [Apple.MetalShadingLanguage.Statement] = [.declare(.structure("Shader_State"), "s", nil)]
         let size = size(entry)
         if size > 0 {
             statements.insert(.array(.uint, "memory", size / 4), at: 0)
             statements.append(.assign(.member(Self.state, "memory"), .name("memory")))
         }
         for (place, global) in module.globals.enumerated() {
-            let value: Apple.MSL.Expression
+            let value: Apple.MetalShadingLanguage.Expression
             if place == 0, memory.size > 0 {
                 statements.append(.assign(.member(Self.state, "g0"), .convert(.int, [.uint(UInt32(bitPattern: memory.bottom) + UInt32(size))])))
                 continue
@@ -160,13 +160,13 @@ extension Shader.Compiler.Unit {
         return statements
     }
 
-    private static func member(_ place: Int32, _ flat: Bool) -> Apple.MSL.Structure.Member {
+    private static func member(_ place: Int32, _ flat: Bool) -> Apple.MetalShadingLanguage.Structure.Member {
         .init(.vector(flat ? .uint : .float, 4), flat ? "f\(place)" : "v\(place)", at: .place(Int(place), flat: flat))
     }
 
-    private func bound(_ use: Shader.Compiler.Use) -> [Apple.MSL.Function.Parameter] {
-        var parameters: [Apple.MSL.Function.Parameter] = use.reads.union(use.writes).union(use.constants).sorted().map { index in
-            let kind: Apple.MSL.Kind =
+    private func bound(_ use: Shader.Compiler.Use) -> [Apple.MetalShadingLanguage.Function.Parameter] {
+        var parameters: [Apple.MetalShadingLanguage.Function.Parameter] = use.reads.union(use.writes).union(use.constants).sorted().map { index in
+            let kind: Apple.MetalShadingLanguage.Kind =
                 use.constants.contains(index) ? .pointer(.uint, .constant) : .pointer(.uint, .device, constant: !use.writes.contains(index))
             return .init(kind, "b\(index)", .buffer(Int(index)))
         }
@@ -176,70 +176,70 @@ extension Shader.Compiler.Unit {
         return parameters
     }
 
-    private func vertex(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) throws(Shader.Compiler.Error) -> [Apple.MSL.Source.Item] {
+    private func vertex(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) throws(Shader.Compiler.Error) -> [Apple.MetalShadingLanguage.Source.Item] {
         guard use.position, use.writes.isEmpty, use.stores.isEmpty, !use.surface, !use.lanes else { throw .stage(entry: entry.exported) }
         let name = "Shader_Handed_\(entry.name)"
         let places = use.handed.sorted { $0.key < $1.key }.map(Self.member)
-        let structure = Apple.MSL.Structure(name: name, members: [.init(.vector(.float, 4), "position", at: .position)] + places)
-        let parameters = [Apple.MSL.Function.Parameter(.uint, "corner", .vertexID), .init(.uint, "instance", .instanceID)] + bound(use)
-        let call = Apple.MSL.Expression.call(key(entry).name, [Self.state, .convert(.int, [.name("corner")]), .convert(.int, [.name("instance")])])
+        let structure = Apple.MetalShadingLanguage.Structure(name: name, members: [.init(.vector(.float, 4), "position", at: .position)] + places)
+        let parameters = [Apple.MetalShadingLanguage.Function.Parameter(.uint, "corner", .vertexID), .init(.uint, "instance", .instanceID)] + bound(use)
+        let call = Apple.MetalShadingLanguage.Expression.call(key(entry).name, [Self.state, .convert(.int, [.name("corner")]), .convert(.int, [.name("instance")])])
         var body = making(entry, use, memory) + [.evaluate(call), .declare(.structure(name), "handed", nil)]
         body += (["position"] + places.map(\.name)).map { .assign(.member(.name("handed"), $0), .member(Self.state, $0)) }
         body.append(.return(.name("handed")))
         return [.structure(structure), .function(.init(role: .vertex, result: .structure(name), name: "vertex_\(entry.name)", parameters: parameters, body: body))]
     }
 
-    private func fragment(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) throws(Shader.Compiler.Error) -> [Apple.MSL.Source.Item] {
+    private func fragment(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) throws(Shader.Compiler.Error) -> [Apple.MetalShadingLanguage.Source.Item] {
         guard use.results == [0, 1, 2, 3], use.writes.isEmpty, use.stores.isEmpty, !use.surface, !use.lanes else { throw .stage(entry: entry.exported) }
         let name = "Shader_Taken_\(entry.name)"
         let places = use.taken.sorted { $0.key < $1.key }.map(Self.member)
-        let structure = Apple.MSL.Structure(name: name, members: [.init(.vector(.float, 4), "position", at: .position)] + places)
-        let parameters = [Apple.MSL.Function.Parameter(.structure(name), "taken", .stageIn)] + bound(use)
-        let at = Apple.MSL.Expression.member(.name("taken"), "position")
-        let call = Apple.MSL.Expression.call(key(entry).name, [Self.state, .member(at, "x"), .member(at, "y")])
+        let structure = Apple.MetalShadingLanguage.Structure(name: name, members: [.init(.vector(.float, 4), "position", at: .position)] + places)
+        let parameters = [Apple.MetalShadingLanguage.Function.Parameter(.structure(name), "taken", .stageIn)] + bound(use)
+        let at = Apple.MetalShadingLanguage.Expression.member(.name("taken"), "position")
+        let call = Apple.MetalShadingLanguage.Expression.call(key(entry).name, [Self.state, .member(at, "x"), .member(at, "y")])
         var body = making(entry, use, memory)
         body += places.map { .assign(.member(Self.state, $0.name), .member(.name("taken"), $0.name)) }
         body += [.evaluate(call), .return(.convert(.vector(.float, 4), (0..<4).map { .member(Self.state, "result\($0)") }))]
         return [.structure(structure), .function(.init(role: .fragment, result: .vector(.float, 4), name: "fragment_\(entry.name)", parameters: parameters, body: body))]
     }
 
-    private func kernel(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) -> Apple.MSL.Function {
+    private func kernel(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) -> Apple.MetalShadingLanguage.Function {
         var parameters = bound(use) + [.init(.vector(.uint, 2), "id", .threadPositionInGrid)]
         if use.surface { parameters.append(.init(.texture(.float), "surface", .texture(0))) }
         if use.lanes {
             parameters += [.init(.uint, "lane", .threadIndexInSimdgroup), .init(.uint, "lanes", .threadsPerSimdgroup)]
         }
-        let call = Apple.MSL.Expression.call(
+        let call = Apple.MetalShadingLanguage.Expression.call(
             key(entry).name,
             [Self.state, .convert(.int, [.member(.name("id"), "x")]), .convert(.int, [.member(.name("id"), "y")])]
         )
         return .init(role: .kernel, result: .void, name: entry.name, parameters: parameters, body: making(entry, use, memory) + [.evaluate(call)])
     }
 
-    private func function(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) throws(Shader.Compiler.Error) -> Apple.MSL.Function {
+    private func function(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) throws(Shader.Compiler.Error) -> Apple.MetalShadingLanguage.Function {
         guard let signature = module.signature(of: Ordinal(UInt(entry.index))), use.reads.isEmpty, use.writes.isEmpty, !use.lanes, !use.surface,
             use.textures.isEmpty, use.stores.isEmpty, !use.position, use.handed.isEmpty, use.taken.isEmpty
         else {
             throw .signature(entry: entry.name)
         }
-        var parameters: [Apple.MSL.Function.Parameter] = []
+        var parameters: [Apple.MetalShadingLanguage.Function.Parameter] = []
         parameters.reserveCapacity(signature.parameters.count)
         for (place, value) in signature.parameters.enumerated() {
             guard let kind = value.metal else { throw .value(value, function: entry.index) }
             parameters.append(.init(kind, "p\(place)"))
         }
-        let call = Apple.MSL.Expression.call(key(entry).name, [Self.state] + parameters.map { .name($0.name) })
+        let call = Apple.MetalShadingLanguage.Expression.call(key(entry).name, [Self.state] + parameters.map { .name($0.name) })
         let results = use.results.sorted()
         if results.isEmpty {
             let kind = signature.results.first.flatMap(\.metal) ?? .void
-            let last: Apple.MSL.Statement = kind == .void ? .evaluate(call) : .return(call)
+            let last: Apple.MetalShadingLanguage.Statement = kind == .void ? .evaluate(call) : .return(call)
             return .init(role: .inline, result: kind, name: entry.name, parameters: parameters, body: making(entry, use, memory) + [last])
         }
         guard signature.results.isEmpty, (2...4).contains(results.count), results == Array(0..<Int32(results.count)) else {
             throw .signature(entry: entry.name)
         }
-        let kind = Apple.MSL.Kind.vector(.float, results.count)
-        let given = Apple.MSL.Expression.convert(kind, results.map { .member(Self.state, "result\($0)") })
+        let kind = Apple.MetalShadingLanguage.Kind.vector(.float, results.count)
+        let given = Apple.MetalShadingLanguage.Expression.convert(kind, results.map { .member(Self.state, "result\($0)") })
         return .init(
             role: .inline,
             result: kind,
@@ -251,7 +251,7 @@ extension Shader.Compiler.Unit {
 }
 
 extension W3C.WebAssembly.Value {
-    var metal: Apple.MSL.Kind? {
+    var metal: Apple.MetalShadingLanguage.Kind? {
         switch self {
         case .i32: .int
         case .i64: .long

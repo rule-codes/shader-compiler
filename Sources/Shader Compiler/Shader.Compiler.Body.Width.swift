@@ -5,8 +5,8 @@ internal import W3C_WebAssembly
 extension Shader.Compiler.Body {
     struct Width {
         var value: W3C.WebAssembly.Value
-        var signed: Apple.MSL.Kind
-        var unsigned: Apple.MSL.Kind
+        var signed: Apple.MetalShadingLanguage.Kind
+        var unsigned: Apple.MetalShadingLanguage.Kind
         var mask: UInt32
     }
 }

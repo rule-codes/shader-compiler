@@ -41,9 +41,9 @@ extension Shader.Compiler {
 extension Shader.Compiler.Body {
     var index: Int { key.index }
 
-    static let target = Apple.MSL.Expression.name("target")
+    static let target = Apple.MetalShadingLanguage.Expression.name("target")
 
-    mutating func function() throws(Shader.Compiler.Error) -> Apple.MSL.Function {
+    mutating func function() throws(Shader.Compiler.Error) -> Apple.MetalShadingLanguage.Function {
         let place = index - module.imported.count
         guard module.functions.indices.contains(place), let signature = module.signature(of: Ordinal(UInt(index))), signature.results.count < 2 else {
             throw .malformed(function: index)
@@ -51,9 +51,9 @@ extension Shader.Compiler.Body {
         let function = module.functions[place]
         locals = signature.parameters + function.locals
         results = signature.results
-        var parameters = [Apple.MSL.Function.Parameter(Shader.Compiler.Unit.stateKind, "s")]
+        var parameters = [Apple.MetalShadingLanguage.Function.Parameter(Shader.Compiler.Unit.stateKind, "s")]
         parameters.reserveCapacity(1 + locals.count)
-        var head: [Apple.MSL.Statement] = []
+        var head: [Apple.MetalShadingLanguage.Statement] = []
         head.reserveCapacity(locals.count)
         for (number, value) in locals.enumerated() {
             let kind = try kind(value)
@@ -66,7 +66,7 @@ extension Shader.Compiler.Body {
             }
         }
         frame = Self.frame(of: function.body)
-        var body: [Apple.MSL.Statement] = []
+        var body: [Apple.MetalShadingLanguage.Statement] = []
         let ended = try write(function.body, into: &body)
         if !ended, let result = results.first {
             body.append(.return(try pop(result)))
@@ -82,7 +82,7 @@ extension Shader.Compiler.Body {
         )
     }
 
-    private static func returns(_ statement: Apple.MSL.Statement?) -> Bool {
+    private static func returns(_ statement: Apple.MetalShadingLanguage.Statement?) -> Bool {
         if case .return? = statement { true } else { false }
     }
 
@@ -93,12 +93,12 @@ extension Shader.Compiler.Body {
         return 0
     }
 
-    func kind(_ value: W3C.WebAssembly.Value) throws(Shader.Compiler.Error) -> Apple.MSL.Kind {
+    func kind(_ value: W3C.WebAssembly.Value) throws(Shader.Compiler.Error) -> Apple.MetalShadingLanguage.Kind {
         guard let kind = value.metal else { throw .value(value, function: index) }
         return kind
     }
 
-    static func zero(_ value: W3C.WebAssembly.Value) -> Apple.MSL.Expression {
+    static func zero(_ value: W3C.WebAssembly.Value) -> Apple.MetalShadingLanguage.Expression {
         switch value {
         case .i64: .convert(.long, [.ulong(0)])
         case .f32: .float(0)
@@ -108,7 +108,7 @@ extension Shader.Compiler.Body {
 }
 
 extension Shader.Compiler.Body {
-    mutating func pop(_ value: W3C.WebAssembly.Value? = nil) throws(Shader.Compiler.Error) -> Apple.MSL.Expression {
+    mutating func pop(_ value: W3C.WebAssembly.Value? = nil) throws(Shader.Compiler.Error) -> Apple.MetalShadingLanguage.Expression {
         guard let entry = stack.popLast(), value == nil || entry.value == value else { throw .malformed(function: index) }
         return entry.expression
     }
@@ -120,21 +120,21 @@ extension Shader.Compiler.Body {
         }
     }
 
-    func stacked(_ expression: Apple.MSL.Expression) -> Bool {
+    func stacked(_ expression: Apple.MetalShadingLanguage.Expression) -> Bool {
         if case .name(let name) = expression { stacked.contains(name) } else { false }
     }
 
-    mutating func push(_ value: W3C.WebAssembly.Value, _ expression: Apple.MSL.Expression) {
+    mutating func push(_ value: W3C.WebAssembly.Value, _ expression: Apple.MetalShadingLanguage.Expression) {
         stack.append(.init(value: value, expression: expression))
     }
 
-    mutating func make(_ value: W3C.WebAssembly.Value, _ expression: Apple.MSL.Expression, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    mutating func make(_ value: W3C.WebAssembly.Value, _ expression: Apple.MetalShadingLanguage.Expression, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         made += 1
         out.append(.declare(try kind(value), "t\(made)", expression))
         push(value, .name("t\(made)"))
     }
 
-    mutating func keep(local: Int? = nil, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    mutating func keep(local: Int? = nil, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         for place in stack.indices {
             guard case .name(let name) = stack[place].expression, name.hasPrefix("l"), local.map({ name == "l\($0)" }) ?? true else { continue }
             made += 1
@@ -144,18 +144,18 @@ extension Shader.Compiler.Body {
         }
     }
 
-    mutating func write(_ instructions: [W3C.WebAssembly.Instruction], into out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) -> Bool {
+    mutating func write(_ instructions: [W3C.WebAssembly.Instruction], into out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) -> Bool {
         for instruction in instructions where try step(instruction, &out) { return true }
         return false
     }
 
-    private mutating func step(_ instruction: W3C.WebAssembly.Instruction, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) -> Bool {
+    private mutating func step(_ instruction: W3C.WebAssembly.Instruction, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) -> Bool {
         switch instruction {
         case .block(let block, let body): return try open(block, body, &out) { unit, out throws(Shader.Compiler.Error) in try unit.write(body, into: &out) }
         case .loop(let block, let body): return try open(block, body, loop: true, &out) { unit, out throws(Shader.Compiler.Error) in try unit.write(body, into: &out) }
 
         case .if(let block, let then, let otherwise):
-            let condition = Apple.MSL.Expression.binary(try pop(.i32), .unequal, .uint(0))
+            let condition = Apple.MetalShadingLanguage.Expression.binary(try pop(.i32), .unequal, .uint(0))
             return try open(block, then + otherwise, &out) { unit, out throws(Shader.Compiler.Error) in
                 try unit.choose(condition, then: then, otherwise: otherwise, &out)
             }
@@ -166,7 +166,7 @@ extension Shader.Compiler.Body {
 
         case .brIf(let label):
             let condition = try pop(.i32)
-            var taken: [Apple.MSL.Statement] = []
+            var taken: [Apple.MetalShadingLanguage.Statement] = []
             try branch(label, &taken)
             out.append(.if(.binary(condition, .unequal, .uint(0)), taken))
             return false
@@ -174,7 +174,7 @@ extension Shader.Compiler.Body {
         case .brTable(let labels, let otherwise):
             let chosen = try pop(.i32)
             for (number, label) in labels.enumerated() {
-                var taken: [Apple.MSL.Statement] = []
+                var taken: [Apple.MetalShadingLanguage.Statement] = []
                 try branch(label, &taken)
                 out.append(.if(.binary(chosen, .equal, .uint(UInt32(number))), taken))
             }
@@ -196,19 +196,19 @@ extension Shader.Compiler.Body {
     }
 
     private mutating func choose(
-        _ condition: Apple.MSL.Expression,
+        _ condition: Apple.MetalShadingLanguage.Expression,
         then: [W3C.WebAssembly.Instruction],
         otherwise: [W3C.WebAssembly.Instruction],
-        _ out: inout [Apple.MSL.Statement]
+        _ out: inout [Apple.MetalShadingLanguage.Statement]
     ) throws(Shader.Compiler.Error) -> Bool {
         let height = stack.count
         let known = (fixed, stacked)
-        var first: [Apple.MSL.Statement] = []
+        var first: [Apple.MetalShadingLanguage.Statement] = []
         let firstEnds = try write(then, into: &first)
         if !firstEnds { try give(&first) }
         stack.removeLast(stack.count - height)
         (fixed, stacked) = known
-        var second: [Apple.MSL.Statement] = []
+        var second: [Apple.MetalShadingLanguage.Statement] = []
         let secondEnds = try write(otherwise, into: &second)
         if !secondEnds { try give(&second) }
         stack.removeLast(stack.count - height)
@@ -216,7 +216,7 @@ extension Shader.Compiler.Body {
         return true
     }
 
-    private mutating func give(_ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    private mutating func give(_ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         guard let result = frames.last?.result else { return }
         out.append(.assign(.name(result.name), try pop(result.value)))
     }
@@ -225,8 +225,8 @@ extension Shader.Compiler.Body {
         _ block: W3C.WebAssembly.Instruction.Block,
         _ inside: [W3C.WebAssembly.Instruction],
         loop: Bool = false,
-        _ out: inout [Apple.MSL.Statement],
-        _ body: (inout Self, inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) -> Bool
+        _ out: inout [Apple.MetalShadingLanguage.Statement],
+        _ body: (inout Self, inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) -> Bool
     ) throws(Shader.Compiler.Error) -> Bool {
         try keep(&out)
         let changed = inside.assigned
@@ -249,7 +249,7 @@ extension Shader.Compiler.Body {
         let id = blocks
         frames.append(.init(loop: loop, id: id, result: result))
         let height = stack.count
-        var inner: [Apple.MSL.Statement] = []
+        var inner: [Apple.MetalShadingLanguage.Statement] = []
         let ended = try body(&self, &inner)
         if !ended { try give(&inner) }
         stack.removeLast(stack.count - height)
@@ -264,7 +264,7 @@ extension Shader.Compiler.Body {
             out.append(.if(.binary(Self.target, .equal, .uint(id)), [.assign(Self.target, .uint(0))]))
         }
         if let around = frames.last, frames.contains(where: \.named) {
-            let goes: [Apple.MSL.Statement] =
+            let goes: [Apple.MetalShadingLanguage.Statement] =
                 around.loop && around.named
                 ? [.if(.binary(Self.target, .equal, .uint(around.id)), [.assign(Self.target, .uint(0)), .continue]), .break]
                 : [.break]
@@ -275,7 +275,7 @@ extension Shader.Compiler.Body {
         return false
     }
 
-    private mutating func branch(_ label: Int, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    private mutating func branch(_ label: Int, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         guard label <= frames.count else { throw .malformed(function: index) }
         if label == frames.count {
             guard let result = results.first else {
@@ -301,7 +301,7 @@ extension Shader.Compiler.Body {
 }
 
 extension Shader.Compiler.Body {
-    mutating func plain(_ instruction: W3C.WebAssembly.Instruction, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    mutating func plain(_ instruction: W3C.WebAssembly.Instruction, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         switch instruction {
         case .nop: break
         case .drop: _ = try pop()
@@ -366,7 +366,7 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private mutating func set(_ number: Int, _ value: Apple.MSL.Expression, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    private mutating func set(_ number: Int, _ value: Apple.MetalShadingLanguage.Expression, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         guard locals.indices.contains(number) else { throw .malformed(function: index) }
         fixed[number] = locals[number] == .i32 ? Self.number(value) : nil
         let address = stacked(value)
@@ -375,13 +375,13 @@ extension Shader.Compiler.Body {
         if value != .name("l\(number)") { out.append(.assign(.name("l\(number)"), value)) }
     }
 
-    private mutating func arguments(_ count: Int) throws(Shader.Compiler.Error) -> [Apple.MSL.Expression] {
+    private mutating func arguments(_ count: Int) throws(Shader.Compiler.Error) -> [Apple.MetalShadingLanguage.Expression] {
         guard stack.count >= count else { throw .malformed(function: index) }
         defer { stack.removeLast(count) }
         return stack.suffix(count).map(\.expression)
     }
 
-    private mutating func call(_ callee: Int, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    private mutating func call(_ callee: Int, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         let imported = module.imported
         guard let signature = module.signature(of: Ordinal(UInt(callee))) else { throw .malformed(function: index) }
         let arguments = try arguments(signature.parameters.count)
@@ -392,7 +392,7 @@ extension Shader.Compiler.Body {
         let its = surveyed[callee]?.fixed ?? []
         let called = Shader.Compiler.Key(index: callee, constants: key.constants.intersection(its))
         use.calls.insert(called)
-        var given: [Apple.MSL.Expression] = []
+        var given: [Apple.MetalShadingLanguage.Expression] = []
         given.reserveCapacity(arguments.count)
         for (place, argument) in arguments.enumerated() {
             if let access = numbering[callee]?[place] {
@@ -401,7 +401,7 @@ extension Shader.Compiler.Body {
                 given.append(argument)
             }
         }
-        let call = Apple.MSL.Expression.call(called.name, [Shader.Compiler.Unit.state] + given)
+        let call = Apple.MetalShadingLanguage.Expression.call(called.name, [Shader.Compiler.Unit.state] + given)
         if let result = signature.results.first {
             try make(result, call, &out)
         } else {
@@ -409,22 +409,22 @@ extension Shader.Compiler.Body {
         }
     }
 
-    static func number(_ expression: Apple.MSL.Expression?) -> Int32? {
+    static func number(_ expression: Apple.MetalShadingLanguage.Expression?) -> Int32? {
         guard case .convert(.int, let values)? = expression, values.count == 1, case .uint(let bits)? = values.first else { return nil }
         return Int32(bitPattern: bits)
     }
 
-    private func component(_ expression: Apple.MSL.Expression?) throws(Shader.Compiler.Error) -> UInt32 {
+    private func component(_ expression: Apple.MetalShadingLanguage.Expression?) throws(Shader.Compiler.Error) -> UInt32 {
         guard let number = Self.number(expression), (0..<4).contains(number) else { throw .constant(function: index) }
         return UInt32(number)
     }
 
-    private func constant(_ expression: Apple.MSL.Expression?) throws(Shader.Compiler.Error) -> Int32 {
+    private func constant(_ expression: Apple.MetalShadingLanguage.Expression?) throws(Shader.Compiler.Error) -> Int32 {
         guard let number = Self.number(expression) else { throw .constant(function: index) }
         return number
     }
 
-    private mutating func buffer(_ expression: Apple.MSL.Expression?, _ access: Shader.Compiler.Access) throws(Shader.Compiler.Error) -> Apple.MSL.Expression {
+    private mutating func buffer(_ expression: Apple.MetalShadingLanguage.Expression?, _ access: Shader.Compiler.Access) throws(Shader.Compiler.Error) -> Apple.MetalShadingLanguage.Expression {
         if let number = Self.number(expression) {
             if access.written { use.writes.insert(number) } else { use.reads.insert(number) }
             return .member(Shader.Compiler.Unit.state, access.written ? "w\(number)" : "r\(number)")
@@ -437,14 +437,19 @@ extension Shader.Compiler.Body {
         return .name(name)
     }
 
-    private mutating func outside(_ from: String, _ name: String, _ arguments: [Apple.MSL.Expression], _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
-        func word(_ pointer: Apple.MSL.Expression) -> Apple.MSL.Expression {
+    private mutating func outside(
+        _ from: String,
+        _ name: String,
+        _ arguments: [Apple.MetalShadingLanguage.Expression],
+        _ out: inout [Apple.MetalShadingLanguage.Statement]
+    ) throws(Shader.Compiler.Error) {
+        func word(_ pointer: Apple.MetalShadingLanguage.Expression) -> Apple.MetalShadingLanguage.Expression {
             if case .convert(.int, let values) = arguments[1], case .uint(let offset)? = values.first {
                 return .element(pointer, .uint(offset >> 2))
             }
             return .element(pointer, .binary(.convert(.uint, [arguments[1]]), .right, .uint(2)))
         }
-        func byte(_ pointer: Apple.MSL.Expression, constant: Bool) -> Apple.MSL.Expression {
+        func byte(_ pointer: Apple.MetalShadingLanguage.Expression, constant: Bool) -> Apple.MetalShadingLanguage.Expression {
             return .element(
                 .pointer(.pointer(.scalar(.uchar), .device, constant: constant), pointer),
                 .convert(.uint, [arguments[1]])
@@ -473,9 +478,9 @@ extension Shader.Compiler.Body {
             out.append(.assign(.member(Shader.Compiler.Unit.state, "result\(component)"), arguments[1]))
 
         case ("shader", "load_wide", 2):
-            let place: Apple.MSL.Expression
-            let memory: Apple.MSL.Expression
-            var space = Apple.MSL.Space.device
+            let place: Apple.MetalShadingLanguage.Expression
+            let memory: Apple.MetalShadingLanguage.Expression
+            var space = Apple.MetalShadingLanguage.Space.device
             if let number = Self.number(arguments[0]), let offset = Self.number(arguments[1]) {
                 let constant = key.constants.contains(number)
                 use.fixed.insert(number)
@@ -487,14 +492,14 @@ extension Shader.Compiler.Body {
                 memory = try buffer(arguments.first, .init())
                 place = .binary(.convert(.uint, [arguments[1]]), .right, .uint(3))
             }
-            let pair = Apple.MSL.Kind.vector(.uint, 2)
-            let wide = Apple.MSL.Expression.element(.pointer(.pointer(pair, space, constant: space == .device), memory), place)
+            let pair = Apple.MetalShadingLanguage.Kind.vector(.uint, 2)
+            let wide = Apple.MetalShadingLanguage.Expression.element(.pointer(.pointer(pair, space, constant: space == .device), memory), place)
             try make(.i64, .convert(.long, [.bits(.ulong, wide)]), &out)
 
         case ("shader", "store_wide", 3):
             let memory = try buffer(arguments.first, .init(written: true))
-            let place = Apple.MSL.Expression.binary(.convert(.uint, [arguments[1]]), .right, .uint(3))
-            let pair = Apple.MSL.Kind.vector(.uint, 2)
+            let place = Apple.MetalShadingLanguage.Expression.binary(.convert(.uint, [arguments[1]]), .right, .uint(3))
+            let pair = Apple.MetalShadingLanguage.Kind.vector(.uint, 2)
             out.append(
                 .assign(.element(.pointer(.pointer(pair, .device), memory), place), .bits(pair, .convert(.ulong, [arguments[2]])))
             )
@@ -502,7 +507,7 @@ extension Shader.Compiler.Body {
         case ("shader", "local", 2):
             let number = try constant(arguments[0])
             use.locals[number] = max(use.locals[number] ?? 0, try constant(arguments[1]))
-            let array = Apple.MSL.Expression.member(Shader.Compiler.Unit.state, "local\(number)")
+            let array = Apple.MetalShadingLanguage.Expression.member(Shader.Compiler.Unit.state, "local\(number)")
             out += (0..<UInt32(use.locals[number] ?? 0)).map { .assign(.element(array, .uint($0)), .uint(0)) }
 
         case ("shader", "local_load", 2):
@@ -532,27 +537,27 @@ extension Shader.Compiler.Body {
 
         case ("shader", "final", 1):
             use.lanes = true
-            let last = Apple.MSL.Expression.binary(.member(Shader.Compiler.Unit.state, "lanes"), .minus, .uint(1))
+            let last = Apple.MetalShadingLanguage.Expression.binary(.member(Shader.Compiler.Unit.state, "lanes"), .minus, .uint(1))
             try make(.f32, .call("simd_broadcast", arguments + [.convert(.scalar(.ushort), [last])]), &out)
 
         case ("shader", "surface", 6):
             use.surface = true
-            let place = Apple.MSL.Expression.convert(.vector(.uint, 2), arguments[4...].map { .convert(.uint, [$0]) })
-            let vector = Apple.MSL.Expression.convert(.vector(.float, 4), Array(arguments[..<4]))
-            out.append(.evaluate(.call("\(Apple.MSL.Expression.member(Shader.Compiler.Unit.state, "surface")).write", [vector, place])))
+            let place = Apple.MetalShadingLanguage.Expression.convert(.vector(.uint, 2), arguments[4...].map { .convert(.uint, [$0]) })
+            let vector = Apple.MetalShadingLanguage.Expression.convert(.vector(.float, 4), Array(arguments[..<4]))
+            out.append(.evaluate(.call("\(Apple.MetalShadingLanguage.Expression.member(Shader.Compiler.Unit.state, "surface")).write", [vector, place])))
 
         case ("shader", "texture_load", 3), ("shader", "texture_sample", 3):
             let number = try constant(arguments[0])
             use.textures.insert(number)
             use.texel = true
-            let texture = "\(Apple.MSL.Expression.member(state, "t\(number)"))"
-            let read: Apple.MSL.Expression
+            let texture = "\(Apple.MetalShadingLanguage.Expression.member(state, "t\(number)"))"
+            let read: Apple.MetalShadingLanguage.Expression
             if name == "texture_load" {
                 read = .call("\(texture).read", [.convert(.vector(.uint, 2), arguments[1...].map { .convert(.uint, [$0]) })])
             } else {
                 use.samples = true
-                let size = Apple.MSL.Expression.convert(.vector(.float, 2), [.call("\(texture).get_width", []), .call("\(texture).get_height", [])])
-                let point = Apple.MSL.Expression.binary(.convert(.vector(.float, 2), Array(arguments[1...])), .over, size)
+                let size = Apple.MetalShadingLanguage.Expression.convert(.vector(.float, 2), [.call("\(texture).get_width", []), .call("\(texture).get_height", [])])
+                let point = Apple.MetalShadingLanguage.Expression.binary(.convert(.vector(.float, 2), Array(arguments[1...])), .over, size)
                 read = .call("\(texture).sample", [.member(state, "between"), point])
             }
             out.append(.assign(.member(state, "texel"), read))
@@ -564,9 +569,9 @@ extension Shader.Compiler.Body {
         case ("shader", "texture_store", 7):
             let number = try constant(arguments[0])
             use.stores.insert(number)
-            let place = Apple.MSL.Expression.convert(.vector(.uint, 2), arguments[5...].map { .convert(.uint, [$0]) })
-            let vector = Apple.MSL.Expression.convert(.vector(.float, 4), Array(arguments[1..<5]))
-            out.append(.evaluate(.call("\(Apple.MSL.Expression.member(state, "u\(number)")).write", [vector, place])))
+            let place = Apple.MetalShadingLanguage.Expression.convert(.vector(.uint, 2), arguments[5...].map { .convert(.uint, [$0]) })
+            let vector = Apple.MetalShadingLanguage.Expression.convert(.vector(.float, 4), Array(arguments[1..<5]))
+            out.append(.evaluate(.call("\(Apple.MetalShadingLanguage.Expression.member(state, "u\(number)")).write", [vector, place])))
 
         case ("shader", "position", 4):
             use.position = true
@@ -602,7 +607,7 @@ extension Shader.Compiler.Body {
             try make(.f32, .convert(.float, [.bits(.scalar(.half), .convert(.scalar(.ushort), [arguments[0]]))]), &out)
 
         case (_, "__truncsfhf2", 1):
-            let bits = Apple.MSL.Expression.bits(.scalar(.ushort), .convert(.scalar(.half), [arguments[0]]))
+            let bits = Apple.MetalShadingLanguage.Expression.bits(.scalar(.ushort), .convert(.scalar(.half), [arguments[0]]))
             try make(.i32, .convert(.int, [.convert(.uint, [bits])]), &out)
 
         default: throw .imported(module: from, name: name)
@@ -612,38 +617,38 @@ extension Shader.Compiler.Body {
 
 extension Shader.Compiler.Body {
 
-    private mutating func word(_ base: Apple.MSL.Expression, _ offset: UInt32) -> Apple.MSL.Expression {
+    private mutating func word(_ base: Apple.MetalShadingLanguage.Expression, _ offset: UInt32) -> Apple.MetalShadingLanguage.Expression {
         call(stacked(base) ? .loadStack : .load, [at(base, offset)])
     }
 
-    private mutating func call(_ helper: Shader.Compiler.Helper, _ arguments: [Apple.MSL.Expression]) -> Apple.MSL.Expression {
+    private mutating func call(_ helper: Shader.Compiler.Helper, _ arguments: [Apple.MetalShadingLanguage.Expression]) -> Apple.MetalShadingLanguage.Expression {
         use.helpers.insert(helper)
         return .call(helper.rawValue, [Shader.Compiler.Unit.state] + arguments)
     }
 
-    private func at(_ base: Apple.MSL.Expression, _ offset: UInt32) -> Apple.MSL.Expression {
-        let base = Apple.MSL.Expression.convert(.uint, [base])
+    private func at(_ base: Apple.MetalShadingLanguage.Expression, _ offset: UInt32) -> Apple.MetalShadingLanguage.Expression {
+        let base = Apple.MetalShadingLanguage.Expression.convert(.uint, [base])
         return offset == 0 ? base : .binary(base, .plus, .uint(offset))
     }
 
-    private mutating func bytes(_ count: UInt32, _ base: Apple.MSL.Expression, _ address: W3C.WebAssembly.Instruction.Address) -> Apple.MSL.Expression {
+    private mutating func bytes(_ count: UInt32, _ base: Apple.MetalShadingLanguage.Expression, _ address: W3C.WebAssembly.Instruction.Address) -> Apple.MetalShadingLanguage.Expression {
         if count == 4, address.alignment >= 2 { return word(base, address.offset) }
         let bytes = (0..<count).map { place in
             let byte = call(.loadByte, [at(base, address.offset &+ place)])
-            return place == 0 ? byte : Apple.MSL.Expression.binary(byte, .left, .uint(8 * place))
+            return place == 0 ? byte : Apple.MetalShadingLanguage.Expression.binary(byte, .left, .uint(8 * place))
         }
         return bytes.dropFirst().reduce(bytes.first ?? .uint(0)) { .binary($0, .or, $1) }
     }
 
-    private mutating func double(_ base: Apple.MSL.Expression, _ address: W3C.WebAssembly.Instruction.Address) -> Apple.MSL.Expression {
+    private mutating func double(_ base: Apple.MetalShadingLanguage.Expression, _ address: W3C.WebAssembly.Instruction.Address) -> Apple.MetalShadingLanguage.Expression {
         let low = bytes(4, base, address)
         let high = bytes(4, base, .init(offset: address.offset &+ 4, alignment: address.alignment))
         return .convert(.long, [.binary(.convert(.ulong, [low]), .or, .binary(.convert(.ulong, [high]), .left, .uint(32)))])
     }
 
-    mutating func load(_ load: W3C.WebAssembly.Instruction.Load, _ address: W3C.WebAssembly.Instruction.Address, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    mutating func load(_ load: W3C.WebAssembly.Instruction.Load, _ address: W3C.WebAssembly.Instruction.Address, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         let base = try pop(.i32)
-        func signed(_ scalar: Apple.MSL.Scalar, _ bits: Apple.MSL.Expression) -> Apple.MSL.Expression { .convert(.scalar(scalar), [bits]) }
+        func signed(_ scalar: Apple.MetalShadingLanguage.Scalar, _ bits: Apple.MetalShadingLanguage.Expression) -> Apple.MetalShadingLanguage.Expression { .convert(.scalar(scalar), [bits]) }
         switch load {
         case .i32Load: try make(.i32, .convert(.int, [bytes(4, base, address)]), &out)
         case .i64Load: try make(.i64, double(base, address), &out)
@@ -662,27 +667,27 @@ extension Shader.Compiler.Body {
         }
     }
 
-    mutating func store(_ store: W3C.WebAssembly.Instruction.Store, _ address: W3C.WebAssembly.Instruction.Address, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    mutating func store(_ store: W3C.WebAssembly.Instruction.Store, _ address: W3C.WebAssembly.Instruction.Address, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         guard let value = stack.last?.value else { throw .malformed(function: index) }
         let number = try pop()
         let base = try pop(.i32)
-        func put(_ count: UInt32, _ bits: Apple.MSL.Expression, _ address: W3C.WebAssembly.Instruction.Address, _ body: inout Self) {
+        func put(_ count: UInt32, _ bits: Apple.MetalShadingLanguage.Expression, _ address: W3C.WebAssembly.Instruction.Address, _ body: inout Self) {
             if count == 4, address.alignment >= 2 {
                 out.append(.evaluate(body.call(body.stacked(base) ? .storeStack : .store, [body.at(base, address.offset), bits])))
             } else {
                 out += (0..<count).map { place in
-                    let byte = place == 0 ? bits : Apple.MSL.Expression.binary(bits, .right, .uint(8 * place))
+                    let byte = place == 0 ? bits : Apple.MetalShadingLanguage.Expression.binary(bits, .right, .uint(8 * place))
                     return .evaluate(body.call(.storeByte, [body.at(base, address.offset &+ place), byte]))
                 }
             }
         }
-        let bits = value == .f32 ? Apple.MSL.Expression.bits(.uint, number) : .convert(.uint, [number])
+        let bits = value == .f32 ? Apple.MetalShadingLanguage.Expression.bits(.uint, number) : .convert(.uint, [number])
         switch store {
         case .i32Store, .f32Store, .i64Store32: put(4, bits, address, &self)
 
         case .i64Store:
             put(4, bits, address, &self)
-            let high = Apple.MSL.Expression.convert(.uint, [.binary(.convert(.ulong, [number]), .right, .uint(32))])
+            let high = Apple.MetalShadingLanguage.Expression.convert(.uint, [.binary(.convert(.ulong, [number]), .right, .uint(32))])
             put(4, high, .init(offset: address.offset &+ 4, alignment: address.alignment), &self)
 
         case .f64Store: throw .value(.f64, function: index)
@@ -691,17 +696,17 @@ extension Shader.Compiler.Body {
         }
     }
 
-    mutating func fill(_ out: inout [Apple.MSL.Statement], copying: Bool) throws(Shader.Compiler.Error) {
+    mutating func fill(_ out: inout [Apple.MetalShadingLanguage.Statement], copying: Bool) throws(Shader.Compiler.Error) {
         let count = try pop(.i32)
         let from = try pop(.i32)
         let to = try pop(.i32)
         made += 1
-        let name = Apple.MSL.Expression.name("t\(made)")
+        let name = Apple.MetalShadingLanguage.Expression.name("t\(made)")
         out.append(.declare(.uint, "t\(made)", .uint(0)))
-        func place(_ base: Apple.MSL.Expression) -> Apple.MSL.Expression { .binary(.convert(.uint, [base]), .plus, name) }
+        func place(_ base: Apple.MetalShadingLanguage.Expression) -> Apple.MetalShadingLanguage.Expression { .binary(.convert(.uint, [base]), .plus, name) }
         if let whole = Self.number(count), whole % 4 == 0, whole <= 512, copying ? stacked(from) && stacked(to) : Self.number(from) == 0 && stacked(to) {
             let words = (0..<UInt32(whole) / 4).map { $0 * 4 }
-            let values = words.map { place -> Apple.MSL.Expression in
+            let values = words.map { place -> Apple.MetalShadingLanguage.Expression in
                 guard copying else { return .uint(0) }
                 made += 1
                 out.append(.declare(.uint, "t\(made)", word(from, place)))
@@ -710,11 +715,11 @@ extension Shader.Compiler.Body {
             for (place, value) in zip(words, values) { out.append(.evaluate(call(.storeStack, [at(to, place), value]))) }
             return
         }
-        var body: [Apple.MSL.Statement] = []
+        var body: [Apple.MetalShadingLanguage.Statement] = []
         if copying {
-            let length = Apple.MSL.Expression.convert(.uint, [count])
-            let backwards = Apple.MSL.Expression.binary(.convert(.uint, [from]), .less, .convert(.uint, [to]))
-            let step = Apple.MSL.Expression.conditional(backwards, .binary(.binary(length, .minus, .uint(1)), .minus, name), name)
+            let length = Apple.MetalShadingLanguage.Expression.convert(.uint, [count])
+            let backwards = Apple.MetalShadingLanguage.Expression.binary(.convert(.uint, [from]), .less, .convert(.uint, [to]))
+            let step = Apple.MetalShadingLanguage.Expression.conditional(backwards, .binary(.binary(length, .minus, .uint(1)), .minus, name), name)
             let source = call(.loadByte, [.binary(.convert(.uint, [from]), .plus, step)])
             body.append(.evaluate(call(.storeByte, [.binary(.convert(.uint, [to]), .plus, step), source])))
         } else {
@@ -726,21 +731,21 @@ extension Shader.Compiler.Body {
 }
 
 extension Shader.Compiler.Body {
-    private mutating func integer(_ width: Width, _ sign: Apple.MSL.Expression.Binary, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    private mutating func integer(_ width: Width, _ sign: Apple.MetalShadingLanguage.Expression.Binary, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         let second = try pop(width.value)
         let first = try pop(width.value)
         if let a = Self.number(first), let b = Self.number(second), let whole = Self.worked(a, sign, b) {
             push(.i32, .convert(.int, [.uint(UInt32(bitPattern: whole))]))
             return
         }
-        let worked = Apple.MSL.Expression.binary(Self.unsigned(first, width.unsigned), sign, Self.unsigned(second, width.unsigned))
+        let worked = Apple.MetalShadingLanguage.Expression.binary(Self.unsigned(first, width.unsigned), sign, Self.unsigned(second, width.unsigned))
         let address =
             stacked(first) != stacked(second) && (sign == .plus || sign == .minus || (sign == .or && (Self.number(first) ?? Self.number(second)) != nil))
         try make(width.value, .convert(width.signed, [worked]), &out)
         if address { stacked.insert("t\(made)") }
     }
 
-    private static func worked(_ first: Int32, _ sign: Apple.MSL.Expression.Binary, _ second: Int32) -> Int32? {
+    private static func worked(_ first: Int32, _ sign: Apple.MetalShadingLanguage.Expression.Binary, _ second: Int32) -> Int32? {
         switch sign {
         case .plus: first &+ second
         case .minus: first &- second
@@ -751,7 +756,7 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private static func unsigned(_ expression: Apple.MSL.Expression, _ kind: Apple.MSL.Kind) -> Apple.MSL.Expression {
+    private static func unsigned(_ expression: Apple.MetalShadingLanguage.Expression, _ kind: Apple.MetalShadingLanguage.Kind) -> Apple.MetalShadingLanguage.Expression {
         switch (kind, expression) {
         case (.uint, .convert(.int, let values)), (.ulong, .convert(.long, let values)):
             switch values.first {
@@ -765,7 +770,7 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private static func count(_ expression: Apple.MSL.Expression, _ mask: UInt32) -> Apple.MSL.Expression {
+    private static func count(_ expression: Apple.MetalShadingLanguage.Expression, _ mask: UInt32) -> Apple.MetalShadingLanguage.Expression {
         guard case .convert(_, let values) = expression, values.count == 1 else {
             return .binary(.convert(.uint, [expression]), .and, .uint(mask))
         }
@@ -776,51 +781,59 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private mutating func signed(_ width: Width, _ sign: Apple.MSL.Expression.Binary, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    private mutating func signed(_ width: Width, _ sign: Apple.MetalShadingLanguage.Expression.Binary, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         let second = try pop(width.value)
         try make(width.value, .binary(try pop(width.value), sign, second), &out)
     }
 
     private mutating func compare(
         _ value: W3C.WebAssembly.Value,
-        as kind: Apple.MSL.Kind,
-        _ sign: Apple.MSL.Expression.Binary,
-        _ out: inout [Apple.MSL.Statement]
+        as kind: Apple.MetalShadingLanguage.Kind,
+        _ sign: Apple.MetalShadingLanguage.Expression.Binary,
+        _ out: inout [Apple.MetalShadingLanguage.Statement]
     ) throws(Shader.Compiler.Error) {
         let second = try pop(value)
         let first = try pop(value)
-        let compared = Apple.MSL.Expression.binary(Self.unsigned(first, kind), sign, Self.unsigned(second, kind))
+        let compared = Apple.MetalShadingLanguage.Expression.binary(Self.unsigned(first, kind), sign, Self.unsigned(second, kind))
         try make(.i32, .convert(.int, [compared]), &out)
     }
 
-    private mutating func shift(_ width: Width, _ sign: Apple.MSL.Expression.Binary, as kind: Apple.MSL.Kind, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    private mutating func shift(
+        _ width: Width,
+        _ sign: Apple.MetalShadingLanguage.Expression.Binary,
+        as kind: Apple.MetalShadingLanguage.Kind,
+        _ out: inout [Apple.MetalShadingLanguage.Statement]
+    ) throws(Shader.Compiler.Error) {
         let count = Self.count(try pop(width.value), width.mask)
         let value = try pop(width.value)
         try make(width.value, .convert(width.signed, [.binary(.convert(kind, [value]), sign, count)]), &out)
     }
 
-    private mutating func rotate(_ width: Width, right: Bool, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
-        let count = Apple.MSL.Expression.convert(width.unsigned, [try pop(width.value)])
-        let value = Apple.MSL.Expression.convert(width.unsigned, [try pop(width.value)])
-        let turned = Apple.MSL.Expression.call("rotate", [value, right ? .unary(.minus, count) : count])
+    private mutating func rotate(_ width: Width, right: Bool, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
+        let count = Apple.MetalShadingLanguage.Expression.convert(width.unsigned, [try pop(width.value)])
+        let value = Apple.MetalShadingLanguage.Expression.convert(width.unsigned, [try pop(width.value)])
+        let turned = Apple.MetalShadingLanguage.Expression.call("rotate", [value, right ? .unary(.minus, count) : count])
         try make(width.value, .convert(width.signed, [turned]), &out)
     }
 
     private mutating func unary(
         _ from: W3C.WebAssembly.Value,
         _ to: W3C.WebAssembly.Value,
-        _ out: inout [Apple.MSL.Statement],
-        _ worked: (Apple.MSL.Expression) -> Apple.MSL.Expression
+        _ out: inout [Apple.MetalShadingLanguage.Statement],
+        _ worked: (Apple.MetalShadingLanguage.Expression) -> Apple.MetalShadingLanguage.Expression
     ) throws(Shader.Compiler.Error) {
         try make(to, worked(try pop(from)), &out)
     }
 
-    private mutating func floating(_ out: inout [Apple.MSL.Statement], _ worked: (Apple.MSL.Expression, Apple.MSL.Expression) -> Apple.MSL.Expression) throws(Shader.Compiler.Error) {
+    private mutating func floating(
+        _ out: inout [Apple.MetalShadingLanguage.Statement],
+        _ worked: (Apple.MetalShadingLanguage.Expression, Apple.MetalShadingLanguage.Expression) -> Apple.MetalShadingLanguage.Expression
+    ) throws(Shader.Compiler.Error) {
         let second = try pop(.f32)
         try make(.f32, worked(try pop(.f32), second), &out)
     }
 
-    mutating func numeric(_ numeric: W3C.WebAssembly.Instruction.Numeric, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
+    mutating func numeric(_ numeric: W3C.WebAssembly.Instruction.Numeric, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         switch numeric {
         case .i32Eqz, .i32Eq, .i32Ne, .i32LtS, .i32LtU, .i32GtS, .i32GtU, .i32LeS, .i32LeU, .i32GeS, .i32GeU,
             .i64Eqz, .i64Eq, .i64Ne, .i64LtS, .i64LtU, .i64GtS, .i64GtU, .i64LeS, .i64LeU, .i64GeS, .i64GeU,
@@ -860,15 +873,15 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private mutating func comparison(_ numeric: W3C.WebAssembly.Instruction.Numeric, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
-        let signs: [Apple.MSL.Expression.Binary] = [.equal, .unequal, .less, .less, .greater, .greater, .atMost, .atMost, .atLeast, .atLeast]
+    private mutating func comparison(_ numeric: W3C.WebAssembly.Instruction.Numeric, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
+        let signs: [Apple.MetalShadingLanguage.Expression.Binary] = [.equal, .unequal, .less, .less, .greater, .greater, .atMost, .atMost, .atLeast, .atLeast]
         switch numeric {
         case .i32Eqz: try unary(.i32, .i32, &out) { .convert(.int, [.binary($0, .equal, .uint(0))]) }
         case .i64Eqz: try unary(.i64, .i32, &out) { .convert(.int, [.binary($0, .equal, .ulong(0))]) }
 
         default:
             if numeric.offset(from: .f32Eq) >= 0 {
-                let floats: [Apple.MSL.Expression.Binary] = [.equal, .unequal, .less, .greater, .atMost, .atLeast]
+                let floats: [Apple.MetalShadingLanguage.Expression.Binary] = [.equal, .unequal, .less, .greater, .atMost, .atLeast]
                 try compare(.f32, as: .float, floats[numeric.offset(from: .f32Eq)], &out)
             } else {
                 let wide = numeric.offset(from: .i64Eqz) > 0
@@ -880,8 +893,8 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private mutating func arithmetic(_ place: Int, _ width: Width, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
-        func counted(_ name: String) -> (Apple.MSL.Expression) -> Apple.MSL.Expression {
+    private mutating func arithmetic(_ place: Int, _ width: Width, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
+        func counted(_ name: String) -> (Apple.MetalShadingLanguage.Expression) -> Apple.MetalShadingLanguage.Expression {
             { .convert(width.signed, [.call(name, [.convert(width.unsigned, [$0])])]) }
         }
         switch place {
@@ -906,8 +919,8 @@ extension Shader.Compiler.Body {
         }
     }
 
-    private mutating func conversion(_ numeric: W3C.WebAssembly.Instruction.Numeric, _ out: inout [Apple.MSL.Statement]) throws(Shader.Compiler.Error) {
-        func through(_ kinds: Apple.MSL.Kind...) -> (Apple.MSL.Expression) -> Apple.MSL.Expression {
+    private mutating func conversion(_ numeric: W3C.WebAssembly.Instruction.Numeric, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
+        func through(_ kinds: Apple.MetalShadingLanguage.Kind...) -> (Apple.MetalShadingLanguage.Expression) -> Apple.MetalShadingLanguage.Expression {
             { kinds.reduce($0) { .convert($1, [$0]) } }
         }
         switch numeric {

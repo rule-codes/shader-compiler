@@ -8,7 +8,7 @@ extension Shader {
 }
 
 extension Shader.Compiler {
-    public static func metal(_ module: W3C.WebAssembly.Module) throws(Error) -> Apple.MSL.Source {
+    public static func metal(_ module: W3C.WebAssembly.Module) throws(Error) -> Apple.MetalShadingLanguage.Source {
         var unit = Unit(module: module, entries: try Entry.entries(of: module))
         return try unit.source()
     }

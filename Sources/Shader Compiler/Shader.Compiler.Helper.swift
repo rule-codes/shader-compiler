@@ -26,61 +26,65 @@ extension Shader.Compiler.Helper {
         return allCases.filter(all.contains).sorted()
     }
 
-    func function(_ memory: Shader.Compiler.Memory) -> Apple.MSL.Function {
-        let state = Apple.MSL.Function.Parameter(Shader.Compiler.Unit.stateKind, "s")
-        let address = Apple.MSL.Function.Parameter(.uint, "at")
-        let at = Apple.MSL.Expression.name("at")
-        let value = Apple.MSL.Expression.name("value")
+    func function(_ memory: Shader.Compiler.Memory) -> Apple.MetalShadingLanguage.Function {
+        let state = Apple.MetalShadingLanguage.Function.Parameter(Shader.Compiler.Unit.stateKind, "s")
+        let address = Apple.MetalShadingLanguage.Function.Parameter(.uint, "at")
+        let at = Apple.MetalShadingLanguage.Expression.name("at")
+        let value = Apple.MetalShadingLanguage.Expression.name("value")
         let s = Shader.Compiler.Unit.state
-        func inner(_ result: Apple.MSL.Kind, _ parameters: [Apple.MSL.Function.Parameter], _ body: [Apple.MSL.Statement]) -> Apple.MSL.Function {
+        func inner(
+            _ result: Apple.MetalShadingLanguage.Kind,
+            _ parameters: [Apple.MetalShadingLanguage.Function.Parameter],
+            _ body: [Apple.MetalShadingLanguage.Statement]
+        ) -> Apple.MetalShadingLanguage.Function {
             .init(role: .inline, result: result, name: rawValue, parameters: parameters, body: body)
         }
-        func place(_ start: Int32) -> Apple.MSL.Expression {
+        func place(_ start: Int32) -> Apple.MetalShadingLanguage.Expression {
             .binary(.binary(at, .minus, .uint(UInt32(bitPattern: start))), .right, .uint(2))
         }
-        let stack = Apple.MSL.Expression.element(.member(s, "memory"), place(memory.bottom))
-        let inside = Apple.MSL.Expression.binary(.binary(at, .minus, .uint(UInt32(bitPattern: memory.bottom))), .less, .uint(UInt32(memory.size)))
-        let shift = Apple.MSL.Expression.binary(.binary(at, .and, .uint(3)), .left, .uint(3))
-        let word = Apple.MSL.Expression.binary(at, .and, .uint(~3))
+        let stack = Apple.MetalShadingLanguage.Expression.element(.member(s, "memory"), place(memory.bottom))
+        let inside = Apple.MetalShadingLanguage.Expression.binary(.binary(at, .minus, .uint(UInt32(bitPattern: memory.bottom))), .less, .uint(UInt32(memory.size)))
+        let shift = Apple.MetalShadingLanguage.Expression.binary(.binary(at, .and, .uint(3)), .left, .uint(3))
+        let word = Apple.MetalShadingLanguage.Expression.binary(at, .and, .uint(~3))
         switch self {
         case .loadStack: return inner(.uint, [state, address], [.return(stack)])
         case .storeStack: return inner(.void, [state, address, .init(.uint, "value")], [.assign(stack, value)])
 
         case .load:
-            var body: [Apple.MSL.Statement] = []
+            var body: [Apple.MetalShadingLanguage.Statement] = []
             if memory.size > 0 { body.append(.if(inside, [.return(stack)])) }
             if memory.image.words.isEmpty {
                 body.append(.return(.uint(0)))
             } else {
-                let inImage = Apple.MSL.Expression.binary(place(memory.image.start), .less, .uint(UInt32(memory.image.words.count)))
+                let inImage = Apple.MetalShadingLanguage.Expression.binary(place(memory.image.start), .less, .uint(UInt32(memory.image.words.count)))
                 body.append(.return(.conditional(inImage, .element(.name(Shader.Compiler.Image.name), place(memory.image.start)), .uint(0))))
             }
             return inner(.uint, [state, address], body)
 
         case .loadByte:
-            let loaded = Apple.MSL.Expression.call(Self.load.rawValue, [s, word])
+            let loaded = Apple.MetalShadingLanguage.Expression.call(Self.load.rawValue, [s, word])
             return inner(.uint, [state, address], [.return(.binary(.binary(loaded, .right, shift), .and, .uint(255)))])
 
         case .store:
-            let body: [Apple.MSL.Statement] = memory.size > 0 ? [.if(inside, [.assign(stack, value)])] : []
+            let body: [Apple.MetalShadingLanguage.Statement] = memory.size > 0 ? [.if(inside, [.assign(stack, value)])] : []
             return inner(.void, [state, address, .init(.uint, "value")], body)
 
         case .storeByte:
-            let loaded = Apple.MSL.Expression.call(Self.load.rawValue, [s, word])
-            let cleared = Apple.MSL.Expression.binary(loaded, .and, .unary(.complement, .binary(.uint(255), .left, shift)))
-            let put = Apple.MSL.Expression.binary(cleared, .or, .binary(.binary(value, .and, .uint(255)), .left, shift))
+            let loaded = Apple.MetalShadingLanguage.Expression.call(Self.load.rawValue, [s, word])
+            let cleared = Apple.MetalShadingLanguage.Expression.binary(loaded, .and, .unary(.complement, .binary(.uint(255), .left, shift)))
+            let put = Apple.MetalShadingLanguage.Expression.binary(cleared, .or, .binary(.binary(value, .and, .uint(255)), .left, shift))
             return inner(.void, [state, address, .init(.uint, "value")], [.evaluate(.call(Self.store.rawValue, [s, word, put]))])
 
         case .least, .most:
-            let first = Apple.MSL.Expression.name("first")
-            let second = Apple.MSL.Expression.name("second")
-            let nan = Apple.MSL.Expression.binary(.call("isnan", [first]), .either, .call("isnan", [second]))
-            let same = Apple.MSL.Expression.binary(first, .equal, second)
-            let bits = Apple.MSL.Expression.bits(
+            let first = Apple.MetalShadingLanguage.Expression.name("first")
+            let second = Apple.MetalShadingLanguage.Expression.name("second")
+            let nan = Apple.MetalShadingLanguage.Expression.binary(.call("isnan", [first]), .either, .call("isnan", [second]))
+            let same = Apple.MetalShadingLanguage.Expression.binary(first, .equal, second)
+            let bits = Apple.MetalShadingLanguage.Expression.bits(
                 .float,
                 .binary(.bits(.uint, first), self == .least ? .or : .and, .bits(.uint, second))
             )
-            let chosen = Apple.MSL.Expression.conditional(.binary(first, self == .least ? .less : .greater, second), first, second)
+            let chosen = Apple.MetalShadingLanguage.Expression.conditional(.binary(first, self == .least ? .less : .greater, second), first, second)
             return inner(
                 .float,
                 [.init(.float, "first"), .init(.float, "second")],
