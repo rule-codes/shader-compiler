@@ -44,7 +44,7 @@ extension Shader.Compiler.Image {
     static func segments(named name: String, in module: W3C.WebAssembly.Module) -> Set<Int> {
         var found: Set<Int> = []
         for section in module.custom where section.name == "name" {
-            var rest = section.bytes[...]
+            var rest = ArraySlice(section.bytes)
             while let id = rest.popFirst() {
                 guard let size = number(&rest), rest.count >= size else { break }
                 var names = rest.prefix(size)

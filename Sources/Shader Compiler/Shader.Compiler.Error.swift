@@ -2,7 +2,7 @@ public import Shader
 public import W3C_WebAssembly
 
 extension Shader.Compiler {
-    @frozen public enum Error: Swift.Error, Sendable, Hashable {
+    @frozen public enum Error: Swift.Error, Hashable {
         case entries
         case signature(entry: String)
         case recursion(function: Int)

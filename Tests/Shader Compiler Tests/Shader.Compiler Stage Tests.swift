@@ -131,6 +131,69 @@ extension `Shader.Compiler Tests` {
         }
 
         @Test
+        func `Stages of one module that hand on the same places share them, each with a structure of its own`() throws {
+            var module = Module()
+            module.types = [
+                .init(parameters: [.i32, .i32], results: []), .init(parameters: [.f32, .f32], results: []), .init(parameters: [.f32, .f32, .f32, .f32], results: []),
+                .init(parameters: [.i32, .f32, .f32, .f32, .f32], results: []), .init(parameters: [.i32, .i32], results: [.f32]), .init(parameters: [.i32, .f32], results: []),
+            ]
+            module.imports = [("position", 2), ("vary", 3), ("varying", 4), ("result", 5)].map { .init(module: "shader", name: $0.0, kind: .function($0.1)) }
+            let corner: [Instruction] = [.f32(0), .f32(0), .f32(0), .f32(0), .call(0)] + [Int32(1), 0].flatMap { [Instruction.i32($0), .f32(0), .f32(0), .f32(0), .f32(0), .call(1)] }
+            let pixel = (Int32(0)..<4).flatMap { [Instruction.i32($0), .i32($0 % 2), .i32($0), .call(2), .call(3)] }
+            module.functions = [0, 0, 1, 1].enumerated().map { .init(type: Ordinal(UInt($1)), locals: [], body: $0 < 2 ? corner : pixel) }
+            module.exports = ["vertex_a", "vertex_b", "fragment_a", "fragment_b"].enumerated().map { .init(name: $1, kind: .function, index: Ordinal(UInt($0 + 4))) }
+            let text = try Shader.Compiler.metal(module).text
+            #expect(
+                `Shader.Compiler Tests`.function("fragment_a", in: text) == """
+                    fragment float4 fragment_a(Shader_Taken_a taken [[stage_in]]) {
+                        Shader_State s;
+                        s.v0 = taken.v0;
+                        s.v1 = taken.v1;
+                        shader_6(s, taken.position.x, taken.position.y);
+                        return float4(s.result0, s.result1, s.result2, s.result3);
+                    """
+            )
+            #expect(
+                `Shader.Compiler Tests`.function("vertex_b", in: text) == """
+                    vertex Shader_Handed_b vertex_b(uint corner [[vertex_id]], uint instance [[instance_id]]) {
+                        Shader_State s;
+                        shader_5(s, int(corner), int(instance));
+                        Shader_Handed_b handed;
+                        handed.position = s.position;
+                        handed.v0 = s.v0;
+                        handed.v1 = s.v1;
+                        return handed;
+                    """
+            )
+            #expect(text.contains("struct Shader_State {\n    float4 position;\n    float4 v0;\n    float4 v1;\n    float result0;"))
+            #expect(text.contains("struct Shader_Taken_b {\n    float4 position [[position]];\n    float4 v0 [[user(locn0)]];\n    float4 v1 [[user(locn1)]];\n};"))
+            #expect(
+                try `Shader.Compiler Tests`.function("shader_6", in: Shader.Compiler.wgsl(module)["fragment_a"]?.text) == """
+                    fn shader_6(p0: f32, p1: f32) {
+                        var l0: f32 = p0;
+                        var l1: f32 = p1;
+                        let t1 = shader_v0[0u];
+                        shader_color[0u] = t1;
+                        let t2 = shader_v1[1u];
+                        shader_color[1u] = t2;
+                        let t3 = shader_v0[2u];
+                        shader_color[2u] = t3;
+                        let t4 = shader_v1[3u];
+                        shader_color[3u] = t4;
+                    """
+            )
+            #expect(
+                try `Shader.Compiler Tests`.function("fragment_a", in: Shader.Compiler.wgsl(module)["fragment_a"]?.text) == """
+                    fn fragment_a(@builtin(position) at: vec4<f32>, @location(0) v0: vec4<f32>, @location(1) v1: vec4<f32>) -> @location(0) vec4<f32> {
+                        shader_v0 = v0;
+                        shader_v1 = v1;
+                        shader_6(at.x, at.y);
+                        return shader_color;
+                    """
+            )
+        }
+
+        @Test
         func `A stage that writes a buffer is refused by name`() {
             var module = `Shader.Compiler Tests`.stages
             module.imports.append(.init(module: "shader", name: "store", kind: .function(9)))

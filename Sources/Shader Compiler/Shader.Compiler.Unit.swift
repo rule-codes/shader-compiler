@@ -61,7 +61,7 @@ extension Shader.Compiler.Unit {
         for callee in body.use.calls.sorted() {
             try reach(callee)
             if let its = uses[callee] { use.formUnion(its) }
-            below = max(below, depths[callee] ?? 0)
+            if let depth = depths[callee] { below = max(below, depth) }
         }
         uses[key] = use
         depths[key] = below + body.frame
@@ -74,7 +74,10 @@ extension Shader.Compiler.Unit {
         return .init(index: entry.index, constants: use.fixed.subtracting(use.reads).subtracting(use.writes))
     }
 
-    func size(_ entry: Shader.Compiler.Entry) -> Int { ((depths[key(entry)] ?? 0) + 15) & ~15 }
+    func size(_ entry: Shader.Compiler.Entry) -> Int {
+        guard let depth = depths[key(entry)] else { return 0 }
+        return (depth + 15) & ~15
+    }
 
     mutating func analyse() throws(Shader.Compiler.Error) {
         for entry in entries { try survey(entry.index) }
@@ -85,13 +88,13 @@ extension Shader.Compiler.Unit {
         try analyse()
         var all = Shader.Compiler.Use()
         for use in uses.values { all.formUnion(use) }
-        let memory = Shader.Compiler.Memory(top: top, size: entries.lazy.map(size).max() ?? 0, image: image)
+        let memory = Shader.Compiler.Memory(top: top, size: entries.lazy.map(size).reduce(0, max), image: image)
         var items: [Apple.MetalShadingLanguage.Source.Item] = [.structure(state(all, memory: memory))]
         if !image.words.isEmpty, !all.helpers.isDisjoint(with: Shader.Compiler.Helper.loading) { items.append(image.item) }
         items += Shader.Compiler.Helper.needed(by: all.helpers).map { .function($0.function(memory)) }
         items += written.map { .function($0) }
         for entry in entries {
-            let use = uses[key(entry)] ?? .init()
+            guard let use = uses[key(entry)] else { throw .malformed(function: entry.index) }
             switch entry.kind {
             case .kernel: items.append(.function(kernel(entry, use, memory)))
             case .function: items.append(.function(try function(entry, use, memory)))
@@ -278,7 +281,7 @@ extension Shader.Compiler.Unit {
         var waiting = [root]
         while let key = waiting.popLast() {
             guard reached.insert(key).inserted else { continue }
-            waiting += uses[key]?.calls ?? []
+            if let use = uses[key] { waiting += use.calls }
         }
         return reached
     }
@@ -322,7 +325,7 @@ extension Shader.Compiler.Unit {
             items.append(.variable(.storage(written: false), .array(.u32, nil), Shader.Compiler.WGSL.image, binding: .init(group: 0, binding: 2)))
         }
         if surface { items.append(.variable(nil, .storageTexture("rgba8unorm"), Shader.Compiler.WGSL.surface, binding: .init(group: 0, binding: 3))) }
-        let use = uses[root] ?? .init()
+        guard let use = uses[root] else { throw .malformed(function: entry.index) }
         guard use.textures.isDisjoint(with: use.stores) else { throw .constant(function: entry.index) }
         if use.samples { items.append(.variable(nil, .sampler, Shader.Compiler.WGSL.sampler, binding: .init(group: 0, binding: 4))) }
         for number in use.textures.union(use.stores).sorted() {
@@ -332,7 +335,9 @@ extension Shader.Compiler.Unit {
         if use.texel { items.append(.variable(.private, .vector(.f32, 4), Shader.Compiler.WGSL.texel)) }
         if use.position { items.append(.variable(.private, .vector(.f32, 4), Shader.Compiler.WGSL.position)) }
         if !use.results.isEmpty { items.append(.variable(.private, .vector(.f32, 4), Shader.Compiler.WGSL.color)) }
-        for (place, flat) in use.handed.merging(use.taken, uniquingKeysWith: { first, _ in first }).sorted(by: { $0.key < $1.key }) {
+        var places = use.taken
+        for (place, flat) in use.handed { places[place] = flat }
+        for (place, flat) in places.sorted(by: { $0.key < $1.key }) {
             items.append(.variable(.private, .vector(flat ? .u32 : .f32, 4), Shader.Compiler.WGSL.handed(place, flat: flat)))
         }
         if memory.size > 0 { items.append(.variable(.private, .array(.u32, memory.size / 4), "shader_memory")) }

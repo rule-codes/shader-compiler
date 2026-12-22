@@ -42,6 +42,7 @@ extension Shader.Compiler.WGSL.Helper {
         var all = wanted
         if all.contains(.loadByte) || all.contains(.storeByte) { all.insert(.load) }
         if all.contains(.storeByte) { all.insert(.store) }
+        if all.contains(.least) || all.contains(.most) { all.insert(.float) }
         if all.contains(.subtract) || all.contains(.convert) || all.contains(.truncate) { all.insert(.subtract) }
         if all.contains(.convert) { all.insert(.convertUnsigned) }
         if all.contains(.truncate) { all.insert(.truncateUnsigned) }

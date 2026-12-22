@@ -27,6 +27,26 @@ extension `Shader.Compiler Tests` {
 
     static let place = W3C.WebAssembly.Signature(parameters: [.i32, .i32], results: [])
 
+    static func kernel(
+        importing imports: [(module: String, name: String, signature: W3C.WebAssembly.Signature)] = [],
+        locals: [W3C.WebAssembly.Value] = [],
+        _ body: [Instruction]
+    ) -> Module {
+        var module = module("kernel_k", place, body, imports: imports.enumerated().map { .init(module: $1.module, name: $1.name, kind: .function($0 + 1)) })
+        module.types = [place] + imports.map(\.signature)
+        module.functions[0].locals = locals
+        return module
+    }
+
+    static func function(_ name: String, in text: String?) -> String {
+        let lines = (text ?? "").split(separator: "\n", omittingEmptySubsequences: false).drop { !$0.contains(" \(name)(") }
+        return lines.prefix { $0 != "}" }.joined(separator: "\n")
+    }
+
+    static func metal(_ module: Module, _ name: String) throws -> String { function(name, in: try Shader.Compiler.metal(module).text) }
+
+    static func wgsl(_ module: Module, _ name: String) throws -> String { function(name, in: try Shader.Compiler.wgsl(module)["k"]?.text) }
+
     @Suite
     struct Metal {
         @Test
@@ -113,6 +133,7 @@ extension `Shader.Compiler Tests` {
             #expect(contents.contains("extension Picture.Renderer {"))
             #expect(contents.contains("package static let kernels = #\"\"\"\n            a\n\n                b\n"))
             #expect(Shader.Compiler.File(reading: "import Picture\n") == nil)
+            #expect(Shader.Compiler.File(reading: "// rule shader: Picture Shader, kernels\n") == nil)
         }
 
         @Test

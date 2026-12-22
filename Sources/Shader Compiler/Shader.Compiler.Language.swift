@@ -1,7 +1,7 @@
 public import Shader
 
 extension Shader.Compiler {
-    @frozen public enum Language: String, Sendable, Hashable, CaseIterable {
+    @frozen public enum Language: String, Hashable, CaseIterable {
         case metal = "Metal"
 
         case wgsl = "WGSL"

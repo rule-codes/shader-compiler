@@ -1,7 +1,7 @@
 public import Shader
 
 extension Shader.Compiler {
-    @frozen public struct File: Sendable, Hashable {
+    @frozen public struct File: Hashable {
         public var language: Shader.Compiler.Language
         public var target: String
         public var constant: String
@@ -87,11 +87,12 @@ extension Shader.Compiler.File {
     }
 
     private var name: Substring {
-        constant.lastIndex(of: ".").map { constant[constant.index(after: $0)...] } ?? constant[...]
+        guard let dot = constant.lastIndex(of: ".") else { return Substring(constant) }
+        return constant[constant.index(after: dot)...]
     }
 
     private static func append(_ text: String, _ indent: String, _ inner: String, to out: inout String) {
-        var rest = text[...]
+        var rest = Substring(text)
         while true {
             let end = rest.firstIndex(of: "\n") ?? rest.endIndex
             let line = rest[..<end]
@@ -108,8 +109,8 @@ extension Shader.Compiler.File {
 
     private func contents(type: String?, size: Int, _ body: (String, inout String) -> Void) -> String {
         let indent = condition == nil ? "" : "    "
-        let holder = constant.lastIndex(of: ".").map { constant[..<$0] } ?? ""
-        let module = constant.firstIndex(of: ".").map { constant[..<$0] } ?? constant[...]
+        let holder = constant.dropLast(name.count + 1)
+        let module = constant.prefix { $0 != "." }
         var out = ""
         out.reserveCapacity(512 + size + 2 * constant.utf8.count + target.utf8.count + (condition?.utf8.count ?? 0))
         out += Self.mark
