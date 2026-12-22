@@ -60,7 +60,9 @@ extension Shader.Compiler.File {
             out += "    package static let "
             out += name
             out += ": [Swift.String: Swift.String] = [\n"
-            for (kernel, text) in texts.sorted(by: { $0.key < $1.key }) {
+            var previous: String?
+            while let (kernel, text) = Self.next(in: texts, after: previous) {
+                previous = kernel
                 out += indent
                 out += "        \""
                 out += kernel
@@ -72,6 +74,16 @@ extension Shader.Compiler.File {
             out += indent
             out += "    ]\n"
         }
+    }
+
+    private static func next(in texts: [String: String], after previous: String?) -> (key: String, value: String)? {
+        var next: (key: String, value: String)?
+        for entry in texts {
+            if let previous, entry.key <= previous { continue }
+            if let found = next, found.key <= entry.key { continue }
+            next = entry
+        }
+        return next
     }
 
     private var name: Substring {
