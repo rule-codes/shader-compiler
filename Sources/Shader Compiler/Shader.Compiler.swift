@@ -4,7 +4,7 @@ public import W3C_WGSL
 public import W3C_WebAssembly
 
 extension Shader {
-    @frozen public enum Compiler {}
+    public enum Compiler {}
 }
 
 extension Shader.Compiler {
