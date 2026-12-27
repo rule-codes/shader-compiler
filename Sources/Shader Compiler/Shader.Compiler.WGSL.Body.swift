@@ -12,6 +12,7 @@ extension Shader.Compiler.WGSL {
         var locals: [W3C.WebAssembly.Value] = []
         var results: [W3C.WebAssembly.Value] = []
         var stack: [Entry] = []
+        var base = 0
         var frames: [Frame] = []
         var made = 0
         var blocks: UInt32 = 0
@@ -46,11 +47,9 @@ extension Shader.Compiler.WGSL.Body {
     static let target = W3C.WGSL.Expression.name("shader_target")
 
     mutating func function() throws(Shader.Compiler.Error) -> W3C.WGSL.Function {
-        let place = index - module.imported.count
-        guard module.functions.indices.contains(place), let signature = module.signature(of: Ordinal(UInt(index))), signature.results.count < 2 else {
+        guard let function = module.function(at: index), let signature = module.signature(at: index), signature.results.count < 2 else {
             throw .malformed(function: index)
         }
-        let function = module.functions[place]
         locals = signature.parameters + function.locals
         results = signature.results
         var parameters: [W3C.WGSL.Function.Parameter] = []
@@ -102,8 +101,14 @@ extension Shader.Compiler.WGSL.Body {
 
 extension Shader.Compiler.WGSL.Body {
     mutating func pop(_ value: W3C.WebAssembly.Value? = nil) throws(Shader.Compiler.Error) -> W3C.WGSL.Expression {
-        guard let entry = stack.popLast(), value == nil || entry.value == value else { throw .malformed(function: index) }
+        guard stack.count > base, let entry = stack.popLast(), value == nil || entry.value == value else { throw .malformed(function: index) }
         return entry.expression
+    }
+
+    var top: Entry? { stack.count > base ? stack.last : nil }
+
+    mutating func clear() {
+        while stack.count > base { stack.removeLast() }
     }
 
     mutating func forget(_ locals: Set<Int>) {
@@ -166,10 +171,12 @@ extension Shader.Compiler.WGSL.Body {
 
         case .brTable(let labels, let otherwise):
             let chosen = try pop(.i32)
-            for (number, label) in labels.enumerated() {
+            var number: UInt32 = 0
+            for label in labels {
                 var taken: [W3C.WGSL.Statement] = []
                 try branch(label, &taken)
-                out.append(.if(.binary(chosen, .equal, .i32(Int32(number))), taken))
+                out.append(.if(.binary(chosen, .equal, .i32(Int32(bitPattern: number))), taken))
+                number &+= 1
             }
             try branch(otherwise, &out)
             return true
@@ -194,17 +201,15 @@ extension Shader.Compiler.WGSL.Body {
         otherwise: [W3C.WebAssembly.Instruction],
         _ out: inout [W3C.WGSL.Statement]
     ) throws(Shader.Compiler.Error) -> Bool {
-        let height = stack.count
         let known = (fixed, stacked)
         var first: [W3C.WGSL.Statement] = []
         let firstEnds = try write(then, into: &first)
         if !firstEnds { try give(&first) }
-        stack.removeLast(stack.count - height)
+        clear()
         (fixed, stacked) = known
         var second: [W3C.WGSL.Statement] = []
         let secondEnds = try write(otherwise, into: &second)
         if !secondEnds { try give(&second) }
-        stack.removeLast(stack.count - height)
         out.append(.if(condition, first, else: second))
         return true
     }
@@ -234,22 +239,24 @@ extension Shader.Compiler.WGSL.Body {
             out.append(.var(try kind(value), "t\(made)", Self.zero(value)))
 
         case .type(let type):
-            guard module.types.indices.contains(type), module.types[type].parameters.isEmpty, module.types[type].results.isEmpty else {
+            guard (0..<module.types.count).contains(type), module.types[type].parameters.isEmpty, module.types[type].results.isEmpty else {
                 throw .block(function: index)
             }
         }
         blocks += 1
         let id = blocks
         frames.append(.init(loop: loop, id: id, result: result))
-        let height = stack.count
+        let outer = base
+        base = stack.count
         var inner: [W3C.WGSL.Statement] = []
         let ended = try body(&self, &inner)
         if !ended { try give(&inner) }
-        stack.removeLast(stack.count - height)
-        guard let frame = frames.popLast() else { throw .malformed(function: index) }
+        clear()
+        base = outer
+        let named = frames.popLast()?.named == true
         if !loop || !ended { inner.append(.break) }
         out.append(.loop(inner))
-        if frame.named, !loop {
+        if named, !loop {
             out.append(.if(.binary(Self.target, .equal, .u32(id)), [.assign(Self.target, .u32(0))]))
         }
         if let around = frames.last, frames.contains(where: \.named) {
@@ -265,19 +272,20 @@ extension Shader.Compiler.WGSL.Body {
     }
 
     private mutating func branch(_ label: Int, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
-        guard label <= frames.count else { throw .malformed(function: index) }
+        guard label >= 0 else { throw .malformed(function: index) }
         if label == frames.count {
             guard let result = results.first else {
                 out.append(.return(nil))
                 return
             }
-            guard let entry = stack.last, entry.value == result else { throw .malformed(function: index) }
+            guard let entry = top, entry.value == result else { throw .malformed(function: index) }
             out.append(.return(entry.expression))
             return
         }
         let place = frames.endIndex - 1 - label
+        guard (0..<frames.count).contains(place) else { throw .malformed(function: index) }
         if !frames[place].loop, let result = frames[place].result {
-            guard let entry = stack.last, entry.value == result.value else { throw .malformed(function: index) }
+            guard let entry = top, entry.value == result.value else { throw .malformed(function: index) }
             out.append(.assign(.name(result.name), entry.expression))
         }
         if label > 0 {
@@ -298,14 +306,14 @@ extension Shader.Compiler.WGSL.Body {
         case .select, .selectOf:
             let condition = try pop(.i32)
             let second = try pop()
-            guard let value = stack.last?.value else { throw .malformed(function: index) }
+            guard let value = top?.value else { throw .malformed(function: index) }
             let first = try pop()
             let address = stacked(first) && stacked(second)
             defer { if address { stacked.insert("t\(made)") } }
             try make(value, .call("select", [second, first, Shader.Compiler.WGSL.truth(condition)]), &out)
 
         case .localGet(let number):
-            guard locals.indices.contains(number) else { throw .malformed(function: index) }
+            guard (0..<locals.count).contains(number) else { throw .malformed(function: index) }
             if let fixed = fixed[number] {
                 push(.i32, .i32(fixed))
             } else {
@@ -315,7 +323,7 @@ extension Shader.Compiler.WGSL.Body {
         case .localSet(let number): try set(number, try pop(), &out)
 
         case .localTee(let number):
-            guard let entry = stack.last else { throw .malformed(function: index) }
+            guard let entry = top else { throw .malformed(function: index) }
             _ = try pop()
             try set(number, entry.expression, &out)
             if let whole = fixed[number] {
@@ -325,7 +333,7 @@ extension Shader.Compiler.WGSL.Body {
             }
 
         case .globalGet(let number):
-            guard module.globals.indices.contains(number) else { throw .malformed(function: index) }
+            guard (0..<module.globals.count).contains(number) else { throw .malformed(function: index) }
             try make(module.globals[number].kind.value, .name("shader_g\(number)"), &out)
             if number == 0 { stacked.insert("t\(made)") }
 
@@ -361,7 +369,7 @@ extension Shader.Compiler.WGSL.Body {
     }
 
     private mutating func set(_ number: Int, _ value: W3C.WGSL.Expression, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
-        guard locals.indices.contains(number) else { throw .malformed(function: index) }
+        guard (0..<locals.count).contains(number) else { throw .malformed(function: index) }
         fixed[number] = locals[number] == .i32 ? Self.number(value) : nil
         let address = stacked(value)
         try keep(local: number, &out)
@@ -370,19 +378,21 @@ extension Shader.Compiler.WGSL.Body {
     }
 
     private mutating func arguments(_ count: Int) throws(Shader.Compiler.Error) -> [W3C.WGSL.Expression] {
-        guard stack.count >= count else { throw .malformed(function: index) }
-        defer { stack.removeLast(count) }
-        return stack.suffix(count).map(\.expression)
+        var given: [W3C.WGSL.Expression] = []
+        given.reserveCapacity(count)
+        while given.count < count { given.append(try pop()) }
+        given.reverse()
+        return given
     }
 
     private mutating func call(_ callee: Int, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
         let imported = module.imported
-        guard let signature = module.signature(of: Ordinal(UInt(callee))) else { throw .malformed(function: index) }
-        let arguments = try arguments(signature.parameters.count)
-        guard !imported.indices.contains(callee) else {
-            try outside(imported[callee].module, imported[callee].name, arguments, &out)
+        guard let signature = module.signature(at: callee) else { throw .malformed(function: index) }
+        if (0..<imported.count).contains(callee) {
+            try outside(imported[callee].module, imported[callee].name, signature.parameters.count, &out)
             return
         }
+        let arguments = try arguments(signature.parameters.count)
         var called = Shader.Compiler.Key(index: callee)
         if let its = surveyed[callee] { called.constants = key.constants.intersection(its.fixed) }
         var given: [W3C.WGSL.Expression] = []
@@ -402,17 +412,17 @@ extension Shader.Compiler.WGSL.Body {
         return number
     }
 
-    private func constant(_ expression: W3C.WGSL.Expression?) throws(Shader.Compiler.Error) -> Int32 {
+    private func constant(_ expression: W3C.WGSL.Expression) throws(Shader.Compiler.Error) -> Int32 {
         guard let number = Self.number(expression) else { throw .constant(function: index) }
         return number
     }
 
-    private func buffer(_ expression: W3C.WGSL.Expression?) throws(Shader.Compiler.Error) -> W3C.WGSL.Expression {
+    private func buffer(_ expression: W3C.WGSL.Expression) throws(Shader.Compiler.Error) -> W3C.WGSL.Expression {
         if let number = Self.number(expression) {
-            guard (0..<Int32(Shader.Compiler.WGSL.buffers)).contains(number) else { throw .constant(function: index) }
+            guard UInt32(bitPattern: number) < Shader.Compiler.WGSL.buffers else { throw .constant(function: index) }
             return Shader.Compiler.WGSL.base(number)
         }
-        guard !entry, case .name(let name)? = expression, name.hasPrefix("l"), let local = Int(name.dropFirst()),
+        guard !entry, case .name(let name) = expression, name.hasPrefix("l"), let local = Int(name.dropFirst()),
             numbering[index]?[local] != nil
         else { throw .constant(function: index) }
         return .name(name)
@@ -437,130 +447,176 @@ extension Shader.Compiler.WGSL.Body {
         atomic ? .call("atomicStore", [.unary(.address, place), value]) : .assign(place, value)
     }
 
-    private func component(_ expression: W3C.WGSL.Expression?) throws(Shader.Compiler.Error) -> W3C.WGSL.Expression {
+    private func component(_ expression: W3C.WGSL.Expression) throws(Shader.Compiler.Error) -> W3C.WGSL.Expression {
         guard let number = Self.number(expression), (0..<4).contains(number) else { throw .constant(function: index) }
         return .u32(UInt32(number))
     }
 
-    private func texture(_ expression: W3C.WGSL.Expression?) throws(Shader.Compiler.Error) -> W3C.WGSL.Expression {
+    private func texture(_ expression: W3C.WGSL.Expression) throws(Shader.Compiler.Error) -> W3C.WGSL.Expression {
         let number = try constant(expression)
-        guard (0..<Int32(Shader.Compiler.WGSL.textures)).contains(number) else { throw .constant(function: index) }
+        guard UInt32(bitPattern: number) < Shader.Compiler.WGSL.textures else { throw .constant(function: index) }
         return .name(Shader.Compiler.WGSL.texture(number))
     }
 
-    private mutating func outside(_ from: String, _ name: String, _ arguments: [W3C.WGSL.Expression], _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
+    private static func shift(_ offset: W3C.WGSL.Expression) -> W3C.WGSL.Expression {
+        .binary(.binary(Shader.Compiler.WGSL.unsigned(offset), .and, .u32(3)), .left, .u32(3))
+    }
+
+    private mutating func outside(_ from: String, _ name: String, _ count: Int, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
         if let stage, ["store", "store_wide", "store_byte", "surface", "texture_store"].contains(name), from == "shader" {
             throw .stage(entry: stage)
         }
-        switch (from, name, arguments.count) {
+        switch (from, name, count) {
         case ("shader", "texture_load", 3):
-            let place = W3C.WGSL.Expression.construct(.vector(.u32, 2), arguments[1...].map(Shader.Compiler.WGSL.unsigned))
-            out.append(.assign(.name(Shader.Compiler.WGSL.texel), .call("textureLoad", [try texture(arguments[0]), place, .i32(0)])))
+            let corner = try arguments(2)
+            let texture = try texture(pop())
+            let place = W3C.WGSL.Expression.construct(.vector(.u32, 2), corner.map(Shader.Compiler.WGSL.unsigned))
+            out.append(.assign(.name(Shader.Compiler.WGSL.texel), .call("textureLoad", [texture, place, .i32(0)])))
 
         case ("shader", "texture_sample", 3):
-            let texture = try texture(arguments[0])
+            let place = try arguments(2)
+            let texture = try texture(pop())
             let size = W3C.WGSL.Expression.construct(.vector(.f32, 2), [.call("textureDimensions", [texture])])
-            let point = W3C.WGSL.Expression.binary(.construct(.vector(.f32, 2), Array(arguments[1...])), .over, size)
+            let point = W3C.WGSL.Expression.binary(.construct(.vector(.f32, 2), place), .over, size)
             out.append(.assign(.name(Shader.Compiler.WGSL.texel), .call("textureSampleLevel", [texture, .name(Shader.Compiler.WGSL.sampler), point, .f32(0)])))
 
-        case ("shader", "texel", 1): try make(.f32, .element(.name(Shader.Compiler.WGSL.texel), try component(arguments[0])), &out)
+        case ("shader", "texel", 1):
+            let lane = try component(pop())
+            try make(.f32, .element(.name(Shader.Compiler.WGSL.texel), lane), &out)
 
         case ("shader", "texture_store", 7):
-            let place = W3C.WGSL.Expression.construct(.vector(.u32, 2), arguments[5...].map(Shader.Compiler.WGSL.unsigned))
-            out.append(.call("textureStore", [try texture(arguments[0]), place, .construct(.vector(.f32, 4), Array(arguments[1..<5]))]))
+            let corner = try arguments(2)
+            let color = try arguments(4)
+            let texture = try texture(pop())
+            let place = W3C.WGSL.Expression.construct(.vector(.u32, 2), corner.map(Shader.Compiler.WGSL.unsigned))
+            out.append(.call("textureStore", [texture, place, .construct(.vector(.f32, 4), color)]))
 
-        case ("shader", "position", 4): out.append(.assign(.name(Shader.Compiler.WGSL.position), .construct(.vector(.f32, 4), arguments)))
+        case ("shader", "position", 4):
+            let value = try arguments(4)
+            out.append(.assign(.name(Shader.Compiler.WGSL.position), .construct(.vector(.f32, 4), value)))
 
         case ("shader", "vary", 5):
-            out.append(.assign(.name(Shader.Compiler.WGSL.handed(try constant(arguments[0]), flat: false)), .construct(.vector(.f32, 4), Array(arguments[1...]))))
+            let value = try arguments(4)
+            let place = try constant(pop())
+            out.append(.assign(.name(Shader.Compiler.WGSL.handed(place, flat: false)), .construct(.vector(.f32, 4), value)))
 
         case ("shader", "vary_flat", 5):
-            let vector = W3C.WGSL.Expression.construct(.vector(.u32, 4), arguments[1...].map(Shader.Compiler.WGSL.unsigned))
-            out.append(.assign(.name(Shader.Compiler.WGSL.handed(try constant(arguments[0]), flat: true)), vector))
+            let value = try arguments(4)
+            let place = try constant(pop())
+            let vector = W3C.WGSL.Expression.construct(.vector(.u32, 4), value.map(Shader.Compiler.WGSL.unsigned))
+            out.append(.assign(.name(Shader.Compiler.WGSL.handed(place, flat: true)), vector))
 
         case ("shader", "varying", 2):
-            try make(.f32, .element(.name(Shader.Compiler.WGSL.handed(try constant(arguments[0]), flat: false)), try component(arguments[1])), &out)
+            let lane = try component(pop())
+            let place = try constant(pop())
+            try make(.f32, .element(.name(Shader.Compiler.WGSL.handed(place, flat: false)), lane), &out)
 
         case ("shader", "varying_flat", 2):
-            let whole = W3C.WGSL.Expression.element(.name(Shader.Compiler.WGSL.handed(try constant(arguments[0]), flat: true)), try component(arguments[1]))
+            let lane = try component(pop())
+            let place = try constant(pop())
+            let whole = W3C.WGSL.Expression.element(.name(Shader.Compiler.WGSL.handed(place, flat: true)), lane)
             try make(.i32, Shader.Compiler.WGSL.signed(whole), &out)
 
-        case ("shader", "result", 2): out.append(.assign(.element(.name(Shader.Compiler.WGSL.color), try component(arguments[0])), arguments[1]))
+        case ("shader", "result", 2):
+            let value = try pop()
+            let lane = try component(pop())
+            out.append(.assign(.element(.name(Shader.Compiler.WGSL.color), lane), value))
 
         case ("shader", "load", 2):
-            let memory = try buffer(arguments[0])
-            try make(.i32, Shader.Compiler.WGSL.signed(read(word(memory, arguments[1], &out))), &out)
+            let offset = try pop()
+            let memory = try buffer(pop())
+            try make(.i32, Shader.Compiler.WGSL.signed(read(word(memory, offset, &out))), &out)
 
         case ("shader", "store", 3):
-            let memory = try buffer(arguments[0])
-            out.append(write(word(memory, arguments[1], &out), Shader.Compiler.WGSL.unsigned(arguments[2])))
+            let value = try pop()
+            let offset = try pop()
+            let memory = try buffer(pop())
+            out.append(write(word(memory, offset, &out), Shader.Compiler.WGSL.unsigned(value)))
 
         case ("shader", "load_wide", 2):
-            let memory = try buffer(arguments[0])
-            try make(.i64, .construct(Shader.Compiler.WGSL.wide, [read(word(memory, arguments[1], &out)), read(word(memory, arguments[1], plus: 1, &out))]), &out)
+            let offset = try pop()
+            let memory = try buffer(pop())
+            try make(.i64, .construct(Shader.Compiler.WGSL.wide, [read(word(memory, offset, &out)), read(word(memory, offset, plus: 1, &out))]), &out)
 
         case ("shader", "store_wide", 3):
-            let memory = try buffer(arguments[0])
-            out.append(write(word(memory, arguments[1], &out), .member(arguments[2], "x")))
-            out.append(write(word(memory, arguments[1], plus: 1, &out), .member(arguments[2], "y")))
+            let value = try pop()
+            let offset = try pop()
+            let memory = try buffer(pop())
+            out.append(write(word(memory, offset, &out), .member(value, "x")))
+            out.append(write(word(memory, offset, plus: 1, &out), .member(value, "y")))
 
-        case ("shader", "load_byte", 2), ("shader", "store_byte", 3):
-            let memory = try buffer(arguments[0])
-            let offset = Shader.Compiler.WGSL.unsigned(arguments[1])
-            let shift = W3C.WGSL.Expression.binary(.binary(offset, .and, .u32(3)), .left, .u32(3))
-            let place = word(memory, arguments[1], &out)
-            let byte = W3C.WGSL.Expression.binary(.binary(Shader.Compiler.WGSL.unsigned(arguments[2 % arguments.count]), .and, .u32(255)), .left, shift)
+        case ("shader", "load_byte", 2):
+            let offset = try pop()
+            let memory = try buffer(pop())
+            let place = word(memory, offset, &out)
+            try make(.i32, Shader.Compiler.WGSL.signed(.binary(.binary(read(place), .right, Self.shift(offset)), .and, .u32(255))), &out)
+
+        case ("shader", "store_byte", 3):
+            let value = try pop()
+            let offset = try pop()
+            let memory = try buffer(pop())
+            let shift = Self.shift(offset)
+            let place = word(memory, offset, &out)
+            let byte = W3C.WGSL.Expression.binary(.binary(Shader.Compiler.WGSL.unsigned(value), .and, .u32(255)), .left, shift)
             let mask = W3C.WGSL.Expression.unary(.complement, .binary(.u32(255), .left, shift))
-            if name == "load_byte" {
-                try make(.i32, Shader.Compiler.WGSL.signed(.binary(.binary(read(place), .right, shift), .and, .u32(255))), &out)
-            } else if atomic {
-                bytes = true
-                out.append(.call("atomicAnd", [.unary(.address, place), mask]))
-                out.append(.call("atomicOr", [.unary(.address, place), byte]))
-            } else {
-                bytes = true
-                out.append(.assign(place, .binary(.binary(place, .and, mask), .or, byte)))
-            }
+            bytes = true
+            out.append(.call("atomicAnd", [.unary(.address, place), mask]))
+            out.append(.call("atomicOr", [.unary(.address, place), byte]))
 
         case ("shader", "local", 2):
-            let number = try constant(arguments[0])
-            let count = max(arrays[number] ?? 0, try constant(arguments[1]))
+            let length = try constant(pop())
+            let number = try constant(pop())
+            let count = max(0, max(arrays[number] ?? 0, length))
             arrays[number] = count
             out += (0..<UInt32(count)).map { .assign(.element(.name("shader_local\(number)"), .u32($0)), .u32(0)) }
 
         case ("shader", "local_load", 2):
-            let number = try constant(arguments[0])
-            try make(.i32, Shader.Compiler.WGSL.signed(.element(.name("shader_local\(number)"), Shader.Compiler.WGSL.unsigned(arguments[1]))), &out)
+            let offset = try pop()
+            let number = try constant(pop())
+            try make(.i32, Shader.Compiler.WGSL.signed(.element(.name("shader_local\(number)"), Shader.Compiler.WGSL.unsigned(offset))), &out)
 
         case ("shader", "local_store", 3):
-            let number = try constant(arguments[0])
-            out.append(.assign(.element(.name("shader_local\(number)"), Shader.Compiler.WGSL.unsigned(arguments[1])), Shader.Compiler.WGSL.unsigned(arguments[2])))
+            let value = try pop()
+            let offset = try pop()
+            let number = try constant(pop())
+            out.append(.assign(.element(.name("shader_local\(number)"), Shader.Compiler.WGSL.unsigned(offset)), Shader.Compiler.WGSL.unsigned(value)))
 
         case ("shader", "lane", 0): push(.i32, .i32(0))
         case ("shader", "lanes", 0): push(.i32, .i32(1))
         case ("shader", "barrier", 0): break
-        case ("shader", "prefix", 1), ("shader", "final", 1): push(.f32, arguments[0])
+
+        case ("shader", "prefix", 1), ("shader", "final", 1):
+            push(.f32, try pop())
 
         case ("shader", "surface", 6):
+            let corner = try arguments(2)
+            let color = try arguments(4)
             surface = true
-            let place = W3C.WGSL.Expression.construct(.vector(.u32, 2), arguments[4...].map(Shader.Compiler.WGSL.unsigned))
-            let vector = W3C.WGSL.Expression.construct(.vector(.f32, 4), Array(arguments[..<4]))
+            let place = W3C.WGSL.Expression.construct(.vector(.u32, 2), corner.map(Shader.Compiler.WGSL.unsigned))
+            let vector = W3C.WGSL.Expression.construct(.vector(.f32, 4), color)
             out.append(.call("textureStore", [.name(Shader.Compiler.WGSL.surface), place, vector]))
 
         case ("shader", "exp", 1), ("shader", "sin", 1), ("shader", "cos", 1), ("shader", "atan2", 2), ("shader", "pow", 2):
-            try make(.f32, .call(name, kept(arguments)), &out)
+            try make(.f32, .call(name, kept(try arguments(count))), &out)
 
         case ("env", "powf", 2), ("env", "atan2f", 2), ("env", "tanf", 1), ("env", "atanf", 1):
-            try make(.f32, .call(String(name.dropLast()), kept(arguments)), &out)
+            try make(.f32, .call(String(name.dropLast()), kept(try arguments(count))), &out)
 
-        case ("env", "roundf", 1): try make(.f32, call(.round, arguments), &out)
-        case ("env", "fmodf", 2): try make(.f32, .binary(kept(arguments[0]), .remainder, arguments[1]), &out)
+        case ("env", "roundf", 1):
+            try make(.f32, call(.round, [try pop()]), &out)
+
+        case ("env", "fmodf", 2):
+            let divisor = try pop()
+            let value = try pop()
+            try make(.f32, .binary(kept(value), .remainder, divisor), &out)
 
         case (_, "__extendhfsf2", 1):
-            try make(.f32, .member(.call("unpack2x16float", [Shader.Compiler.WGSL.unsigned(arguments[0])]), "x"), &out)
+            let half = try pop()
+            try make(.f32, .member(.call("unpack2x16float", [Shader.Compiler.WGSL.unsigned(half)]), "x"), &out)
 
         case (_, "__truncsfhf2", 1):
-            let packed = W3C.WGSL.Expression.call("pack2x16float", [.construct(.vector(.f32, 2), [arguments[0], .f32(0)])])
+            let value = try pop()
+            let packed = W3C.WGSL.Expression.call("pack2x16float", [.construct(.vector(.f32, 2), [value, .f32(0)])])
             try make(.i32, Shader.Compiler.WGSL.signed(.binary(packed, .and, .u32(0xFFFF))), &out)
 
         default: throw .imported(module: from, name: name)
@@ -595,7 +651,7 @@ extension Shader.Compiler.WGSL.Body {
         if count == 4, address.alignment >= 2 { return word(base, address.offset) }
         var whole = call(.loadByte, [at(base, address.offset)])
         for place in 1..<count {
-            whole = .binary(whole, .or, .binary(call(.loadByte, [at(base, address.offset &+ place)]), .left, .u32(8 * place)))
+            whole = .binary(whole, .or, .binary(call(.loadByte, [at(base, address.offset &+ place)]), .left, .u32(8 &* place)))
         }
         return whole
     }
@@ -631,7 +687,7 @@ extension Shader.Compiler.WGSL.Body {
     }
 
     mutating func store(_ store: W3C.WebAssembly.Instruction.Store, _ address: W3C.WebAssembly.Instruction.Address, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
-        guard let value = stack.last?.value else { throw .malformed(function: index) }
+        guard let value = top?.value else { throw .malformed(function: index) }
         let number = try pop()
         let base = try pop(.i32)
         func put(_ count: UInt32, _ bits: W3C.WGSL.Expression, _ address: W3C.WebAssembly.Instruction.Address, _ body: inout Self) {
@@ -642,7 +698,7 @@ extension Shader.Compiler.WGSL.Body {
             } else {
                 body.helpers.insert(.storeByte)
                 out += (0..<count).map { place in
-                    let byte = place == 0 ? bits : W3C.WGSL.Expression.binary(bits, .right, .u32(8 * place))
+                    let byte = place == 0 ? bits : W3C.WGSL.Expression.binary(bits, .right, .u32(8 &* place))
                     return .call(Shader.Compiler.WGSL.Helper.storeByte.rawValue, [body.at(base, address.offset &+ place), byte])
                 }
             }
@@ -722,8 +778,15 @@ extension Shader.Compiler.WGSL.Body {
             try wideComparison(numeric.offset(from: .i64Eq), &out)
 
         case .f32Eq, .f32Ne, .f32Lt, .f32Gt, .f32Le, .f32Ge:
-            let signs: [W3C.WGSL.Expression.Binary] = [.equal, .unequal, .less, .greater, .atMost, .atLeast]
-            let sign = signs[numeric.offset(from: .f32Eq)]
+            let sign: W3C.WGSL.Expression.Binary =
+                switch numeric {
+                case .f32Eq: .equal
+                case .f32Ne: .unequal
+                case .f32Lt: .less
+                case .f32Gt: .greater
+                case .f32Le: .atMost
+                default: .atLeast
+                }
             let second = try pop(.f32)
             let first = kept(try pop(.f32))
             try make(.i32, Shader.Compiler.WGSL.number(.binary(first, sign, second)), &out)
@@ -805,12 +868,20 @@ extension Shader.Compiler.WGSL.Body {
     }
 
     private mutating func narrowComparison(_ place: Int, _ out: inout [W3C.WGSL.Statement]) throws(Shader.Compiler.Error) {
-        let signs: [W3C.WGSL.Expression.Binary] = [.equal, .unequal, .less, .less, .greater, .greater, .atMost, .atMost, .atLeast, .atLeast]
+        let sign: W3C.WGSL.Expression.Binary =
+            switch place {
+            case 0: .equal
+            case 1: .unequal
+            case 2, 3: .less
+            case 4, 5: .greater
+            case 6, 7: .atMost
+            default: .atLeast
+            }
         let unsigned = place > 1 && place % 2 == 1
         let second = try pop(.i32)
         let first = keptNarrow(try pop(.i32))
         let compared: W3C.WGSL.Expression =
-            unsigned ? .binary(Shader.Compiler.WGSL.unsigned(first), signs[place], Shader.Compiler.WGSL.unsigned(second)) : .binary(first, signs[place], second)
+            unsigned ? .binary(Shader.Compiler.WGSL.unsigned(first), sign, Shader.Compiler.WGSL.unsigned(second)) : .binary(first, sign, second)
         try make(.i32, Shader.Compiler.WGSL.number(compared), &out)
     }
 
@@ -876,8 +947,15 @@ extension Shader.Compiler.WGSL.Body {
         case .i32Add: return a &+ b
         case .i32Sub: return a &- b
         case .i32Mul: return a &* b
-        case .i32DivS: return b == 0 || (a == .min && b == -1) ? nil : a / b
-        case .i32RemS: return b == 0 ? nil : b == -1 ? 0 : a % b
+
+        case .i32DivS:
+            let (whole, stops) = a.dividedReportingOverflow(by: b)
+            return stops ? nil : whole
+
+        case .i32RemS:
+            let (whole, _) = a.dividedReportingOverflow(by: b)
+            return b == 0 ? nil : a &- whole &* b
+
         case .i32DivU: return y == 0 ? nil : Int32(bitPattern: x / y)
         case .i32RemU: return y == 0 ? nil : Int32(bitPattern: x % y)
         case .i32And: return a & b
@@ -887,8 +965,7 @@ extension Shader.Compiler.WGSL.Body {
         case .i32ShrS: return a >> count
         case .i32ShrU: return Int32(bitPattern: x >> count)
         case .i32Rotl: return Int32(bitPattern: x << count | x >> ((32 - count) & 31))
-        case .i32Rotr: return Int32(bitPattern: x >> count | x << ((32 - count) & 31))
-        default: return nil
+        default: return Int32(bitPattern: x >> count | x << ((32 - count) & 31))
         }
     }
 
@@ -903,7 +980,7 @@ extension Shader.Compiler.WGSL.Body {
         let first = try pop(.i64)
         if let a = Shader.Compiler.WGSL.wideNumber(first), let b = Shader.Compiler.WGSL.wideNumber(second) {
             let count = b & 63
-            let whole: UInt64? =
+            let whole: UInt64 =
                 switch numeric {
                 case .i64Add: a &+ b
                 case .i64Sub: a &- b
@@ -915,13 +992,10 @@ extension Shader.Compiler.WGSL.Body {
                 case .i64ShrU: a >> count
                 case .i64ShrS: UInt64(bitPattern: Int64(bitPattern: a) >> count)
                 case .i64Rotl: a << count | a >> ((64 - count) & 63)
-                case .i64Rotr: a >> count | a << ((64 - count) & 63)
-                default: nil
+                default: a >> count | a << ((64 - count) & 63)
                 }
-            if let whole {
-                push(.i64, Shader.Compiler.WGSL.wide(whole))
-                return
-            }
+            push(.i64, Shader.Compiler.WGSL.wide(whole))
+            return
         }
         func parts(_ sign: W3C.WGSL.Expression.Binary) -> W3C.WGSL.Expression {
             .construct(Shader.Compiler.WGSL.wide, [.binary(.member(first, "x"), sign, .member(second, "x")), .binary(.member(first, "y"), sign, .member(second, "y"))])
@@ -939,14 +1013,12 @@ extension Shader.Compiler.WGSL.Body {
         case .i64ShrU: worked = call(.right, [first, count])
         case .i64ShrS: worked = call(.rightSigned, [first, count])
 
-        case .i64Rotl, .i64Rotr:
+        default:
             let back = W3C.WGSL.Expression.binary(.binary(.u32(64), .minus, .binary(count, .and, .u32(63))), .and, .u32(63))
             let (one, other): (Shader.Compiler.WGSL.Helper, Shader.Compiler.WGSL.Helper) = numeric == .i64Rotl ? (.left, .right) : (.right, .left)
             let a = call(one, [first, count])
             let b = call(other, [first, back])
             worked = .construct(Shader.Compiler.WGSL.wide, [.binary(.member(a, "x"), .or, .member(b, "x")), .binary(.member(a, "y"), .or, .member(b, "y"))])
-
-        default: throw .instruction("\(numeric)", function: index)
         }
         try make(.i64, worked, &out)
     }

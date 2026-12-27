@@ -13,8 +13,8 @@ extension Shader.Compiler.WGSL {
     static let image = "image"
     static let surface = "surface"
     static let dispatch = "dispatch"
-    static let buffers = 32
-    static let textures = 8
+    static let buffers: UInt32 = 32
+    static let textures: UInt32 = 8
     static func texture(_ number: Int32) -> String { "shader_texture\(number)" }
     static let sampler = "shader_sampler"
     static let texel = "shader_texel"
@@ -23,26 +23,22 @@ extension Shader.Compiler.WGSL {
     static func handed(_ place: Int32, flat: Bool) -> String { flat ? "shader_f\(place)" : "shader_v\(place)" }
 
     static func base(_ number: Int32) -> W3C.WGSL.Expression {
-        let lanes = ["x", "y", "z", "w"]
-        let vector = W3C.WGSL.Expression.element(.member(.name(dispatch), "bases"), .u32(UInt32(number) / 4))
-        return .member(vector, lanes[Int(number) % 4])
+        let place = UInt32(bitPattern: number)
+        let lane =
+            switch place % 4 {
+            case 0: "x"
+            case 1: "y"
+            case 2: "z"
+            default: "w"
+            }
+        return .member(.element(.member(.name(dispatch), "bases"), .u32(place / 4)), lane)
     }
 
     static func unsigned(_ expression: W3C.WGSL.Expression) -> W3C.WGSL.Expression {
-        switch expression {
-        case .i32(let number): .u32(UInt32(bitPattern: number))
-        case .bitcast(.i32, let inner): inner
-        default: .bitcast(.u32, expression)
-        }
+        if case .i32(let number) = expression { .u32(UInt32(bitPattern: number)) } else { .bitcast(.u32, expression) }
     }
 
-    static func signed(_ expression: W3C.WGSL.Expression) -> W3C.WGSL.Expression {
-        switch expression {
-        case .u32(let number): .i32(Int32(bitPattern: number))
-        case .bitcast(.u32, let inner): inner
-        default: .bitcast(.i32, expression)
-        }
-    }
+    static func signed(_ expression: W3C.WGSL.Expression) -> W3C.WGSL.Expression { .bitcast(.i32, expression) }
 
     static func truth(_ expression: W3C.WGSL.Expression) -> W3C.WGSL.Expression { .binary(expression, .unequal, .i32(0)) }
 

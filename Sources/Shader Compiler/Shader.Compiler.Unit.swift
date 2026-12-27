@@ -12,7 +12,6 @@ extension Shader.Compiler {
         var surveyed: [Int: Use] = [:]
         var uses: [Key: Use] = [:]
         var numbering: [Int: [Int: Access]] = [:]
-        var depths: [Key: Int] = [:]
         var reaching: Set<Int> = []
         var order: [Shader.Compiler.Key] = []
         let image: Image
@@ -37,9 +36,8 @@ extension Shader.Compiler.Unit {
     private mutating func survey(_ index: Int) throws(Shader.Compiler.Error) {
         guard surveyed[index] == nil else { return }
         guard reaching.insert(index).inserted else { throw .recursion(function: index) }
-        let imported = module.imported.count
-        guard module.functions.indices.contains(index - imported) else { throw .malformed(function: index) }
-        let callees = module.functions[index - imported].body.callees.subtracting(0..<imported)
+        guard let function = module.function(at: index) else { throw .malformed(function: index) }
+        let callees = function.body.callees.subtracting(0..<module.imported.count)
         for callee in callees.sorted() { try survey(callee) }
         var body = Shader.Compiler.Body(module: module, key: .init(index: index), numbering: numbering, surveyed: surveyed)
         body.entry = entries.contains { $0.index == index }
@@ -48,25 +46,27 @@ extension Shader.Compiler.Unit {
         var use = body.use
         for callee in callees { if let its = surveyed[callee] { use.formUnion(its) } }
         surveyed[index] = use
-        reaching.remove(index)
     }
 
-    private mutating func reach(_ key: Shader.Compiler.Key) throws(Shader.Compiler.Error) {
-        guard uses[key] == nil else { return }
+    private mutating func reach(_ key: Shader.Compiler.Key) throws(Shader.Compiler.Error) -> Shader.Compiler.Use {
+        if let use = uses[key] { return use }
         var body = Shader.Compiler.Body(module: module, key: key, numbering: numbering, surveyed: surveyed)
         body.entry = entries.contains { $0.index == key.index }
         let function = try body.function()
         var use = body.use
-        var below = 0
+        var below: Int32 = 0
         for callee in body.use.calls.sorted() {
-            try reach(callee)
-            if let its = uses[callee] { use.formUnion(its) }
-            if let depth = depths[callee] { below = max(below, depth) }
+            let its = try reach(callee)
+            use.formUnion(its)
+            below = max(below, its.depth)
         }
+        let (depth, over) = below.addingReportingOverflow(body.frame)
+        guard !over, depth <= Shader.Compiler.Memory.deepest else { throw .malformed(function: key.index) }
+        use.depth = depth
         uses[key] = use
-        depths[key] = below + body.frame
         written.append(function)
         order.append(key)
+        return use
     }
 
     func key(_ entry: Shader.Compiler.Entry) -> Shader.Compiler.Key {
@@ -74,27 +74,24 @@ extension Shader.Compiler.Unit {
         return .init(index: entry.index, constants: use.fixed.subtracting(use.reads).subtracting(use.writes))
     }
 
-    func size(_ entry: Shader.Compiler.Entry) -> Int {
-        guard let depth = depths[key(entry)] else { return 0 }
-        return (depth + 15) & ~15
-    }
-
-    mutating func analyse() throws(Shader.Compiler.Error) {
+    mutating func analyse() throws(Shader.Compiler.Error) -> [(entry: Shader.Compiler.Entry, use: Shader.Compiler.Use)] {
         for entry in entries { try survey(entry.index) }
-        for entry in entries { try reach(key(entry)) }
+        var analysed: [(entry: Shader.Compiler.Entry, use: Shader.Compiler.Use)] = []
+        analysed.reserveCapacity(entries.count)
+        for entry in entries { analysed.append((entry, try reach(key(entry)))) }
+        return analysed
     }
 
     mutating func source() throws(Shader.Compiler.Error) -> Apple.MetalShadingLanguage.Source {
-        try analyse()
+        let analysed = try analyse()
         var all = Shader.Compiler.Use()
         for use in uses.values { all.formUnion(use) }
-        let memory = Shader.Compiler.Memory(top: top, size: entries.lazy.map(size).reduce(0, max), image: image)
+        let memory = Shader.Compiler.Memory(top: top, size: analysed.lazy.map(\.use.size).reduce(0, max), image: image)
         var items: [Apple.MetalShadingLanguage.Source.Item] = [.structure(state(all, memory: memory))]
         if !image.words.isEmpty, !all.helpers.isDisjoint(with: Shader.Compiler.Helper.loading) { items.append(image.item) }
         items += Shader.Compiler.Helper.needed(by: all.helpers).map { .function($0.function(memory)) }
         items += written.map { .function($0) }
-        for entry in entries {
-            guard let use = uses[key(entry)] else { throw .malformed(function: entry.index) }
+        for (entry, use) in analysed {
             switch entry.kind {
             case .kernel: items.append(.function(kernel(entry, use, memory)))
             case .function: items.append(.function(try function(entry, use, memory)))
@@ -129,15 +126,15 @@ extension Shader.Compiler.Unit {
 
     private func making(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) -> [Apple.MetalShadingLanguage.Statement] {
         var statements: [Apple.MetalShadingLanguage.Statement] = [.declare(.structure("Shader_State"), "s", nil)]
-        let size = size(entry)
+        let size = use.size
         if size > 0 {
-            statements.insert(.array(.uint, "memory", size / 4), at: 0)
+            statements.insert(.array(.uint, "memory", Int(size / 4)), at: 0)
             statements.append(.assign(.member(Self.state, "memory"), .name("memory")))
         }
         for (place, global) in module.globals.enumerated() {
             let value: Apple.MetalShadingLanguage.Expression
             if place == 0, memory.size > 0 {
-                statements.append(.assign(.member(Self.state, "g0"), .convert(.int, [.uint(UInt32(bitPattern: memory.bottom) + UInt32(size))])))
+                statements.append(.assign(.member(Self.state, "g0"), .convert(.int, [.uint(UInt32(bitPattern: memory.bottom) &+ size)])))
                 continue
             }
             switch global.initial.first {
@@ -220,7 +217,7 @@ extension Shader.Compiler.Unit {
     }
 
     private func function(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use, _ memory: Shader.Compiler.Memory) throws(Shader.Compiler.Error) -> Apple.MetalShadingLanguage.Function {
-        guard let signature = module.signature(of: Ordinal(UInt(entry.index))), use.reads.isEmpty, use.writes.isEmpty, !use.lanes, !use.surface,
+        guard let signature = module.signature(at: entry.index), use.reads.isEmpty, use.writes.isEmpty, !use.lanes, !use.surface,
             use.textures.isEmpty, use.stores.isEmpty, !use.position, use.handed.isEmpty, use.taken.isEmpty
         else {
             throw .signature(entry: entry.name)
@@ -228,8 +225,7 @@ extension Shader.Compiler.Unit {
         var parameters: [Apple.MetalShadingLanguage.Function.Parameter] = []
         parameters.reserveCapacity(signature.parameters.count)
         for (place, value) in signature.parameters.enumerated() {
-            guard let kind = value.metal else { throw .value(value, function: entry.index) }
-            parameters.append(.init(kind, "p\(place)"))
+            parameters.append(.init(try value.metal(in: entry.index), "p\(place)"))
         }
         let call = Apple.MetalShadingLanguage.Expression.call(key(entry).name, [Self.state] + parameters.map { .name($0.name) })
         let results = use.results.sorted()
@@ -262,16 +258,20 @@ extension W3C.WebAssembly.Value {
         default: nil
         }
     }
+
+    func metal(in function: Int) throws(Shader.Compiler.Error) -> Apple.MetalShadingLanguage.Kind {
+        guard let metal else { throw .value(self, function: function) }
+        return metal
+    }
 }
 
 extension Shader.Compiler.Unit {
 
     mutating func wgsl() throws(Shader.Compiler.Error) -> [String: W3C.WGSL.Source] {
-        try analyse()
         var texts: [String: W3C.WGSL.Source] = [:]
-        for entry in entries {
+        for (entry, use) in try analyse() {
             guard entry.kind != .function else { throw .signature(entry: entry.name) }
-            texts[entry.draws ? entry.exported : entry.name] = try wgsl(entry)
+            texts[entry.draws ? entry.exported : entry.name] = try wgsl(entry, use)
         }
         return texts
     }
@@ -286,10 +286,10 @@ extension Shader.Compiler.Unit {
         return reached
     }
 
-    private func wgsl(_ entry: Shader.Compiler.Entry) throws(Shader.Compiler.Error) -> W3C.WGSL.Source {
+    private func wgsl(_ entry: Shader.Compiler.Entry, _ use: Shader.Compiler.Use) throws(Shader.Compiler.Error) -> W3C.WGSL.Source {
         let root = key(entry)
         let reached = reached(from: root)
-        let memory = Shader.Compiler.Memory(top: top, size: size(entry), image: image)
+        let memory = Shader.Compiler.Memory(top: top, size: use.size, image: image)
         var functions: [W3C.WGSL.Function] = []
         var helpers: Set<Shader.Compiler.WGSL.Helper> = []
         var arrays: [Int32: Int32] = [:]
@@ -317,7 +317,7 @@ extension Shader.Compiler.Unit {
         }
         let needed = Shader.Compiler.WGSL.Helper.needed(by: helpers)
         var items: [W3C.WGSL.Source.Item] = [
-            .structure(.init(name: "Shader_Dispatch", members: [.init(.vector(.u32, 4), "grid"), .init(.array(.vector(.u32, 4), Shader.Compiler.WGSL.buffers / 4), "bases")])),
+            .structure(.init(name: "Shader_Dispatch", members: [.init(.vector(.u32, 4), "grid"), .init(.array(.vector(.u32, 4), Int(Shader.Compiler.WGSL.buffers / 4)), "bases")])),
             .variable(.storage(written: !entry.draws), .array(bytes ? .atomic(.u32) : .u32, nil), Shader.Compiler.WGSL.heap, binding: .init(group: 0, binding: 0)),
             .variable(.uniform, .structure("Shader_Dispatch"), Shader.Compiler.WGSL.dispatch, binding: .init(group: 0, binding: 1)),
         ]
@@ -325,12 +325,12 @@ extension Shader.Compiler.Unit {
             items.append(.variable(.storage(written: false), .array(.u32, nil), Shader.Compiler.WGSL.image, binding: .init(group: 0, binding: 2)))
         }
         if surface { items.append(.variable(nil, .storageTexture("rgba8unorm"), Shader.Compiler.WGSL.surface, binding: .init(group: 0, binding: 3))) }
-        guard let use = uses[root] else { throw .malformed(function: entry.index) }
         guard use.textures.isDisjoint(with: use.stores) else { throw .constant(function: entry.index) }
         if use.samples { items.append(.variable(nil, .sampler, Shader.Compiler.WGSL.sampler, binding: .init(group: 0, binding: 4))) }
-        for number in use.textures.union(use.stores).sorted() {
-            let kind: W3C.WGSL.Kind = use.stores.contains(number) ? .storageTexture("rgba16float") : .texture
-            items.append(.variable(nil, kind, Shader.Compiler.WGSL.texture(number), binding: .init(group: Ordinal(UInt(1)), binding: Ordinal(UInt(Int(number))))))
+        let textures = use.textures.union(use.stores)
+        for number in 0..<Shader.Compiler.WGSL.textures where textures.contains(Int32(bitPattern: number)) {
+            let kind: W3C.WGSL.Kind = use.stores.contains(Int32(bitPattern: number)) ? .storageTexture("rgba16float") : .texture
+            items.append(.variable(nil, kind, Shader.Compiler.WGSL.texture(Int32(bitPattern: number)), binding: .init(group: Ordinal(UInt(1)), binding: Ordinal(UInt(number)))))
         }
         if use.texel { items.append(.variable(.private, .vector(.f32, 4), Shader.Compiler.WGSL.texel)) }
         if use.position { items.append(.variable(.private, .vector(.f32, 4), Shader.Compiler.WGSL.position)) }
@@ -340,7 +340,7 @@ extension Shader.Compiler.Unit {
         for (place, flat) in places.sorted(by: { $0.key < $1.key }) {
             items.append(.variable(.private, .vector(flat ? .u32 : .f32, 4), Shader.Compiler.WGSL.handed(place, flat: flat)))
         }
-        if memory.size > 0 { items.append(.variable(.private, .array(.u32, memory.size / 4), "shader_memory")) }
+        if memory.size > 0 { items.append(.variable(.private, .array(.u32, Int(memory.size / 4)), "shader_memory")) }
         for (place, global) in module.globals.enumerated() {
             let value = global.kind.value
             guard value == .i32 || value == .i64 || value == .f32 else { continue }
@@ -365,7 +365,7 @@ extension Shader.Compiler.Unit {
         for (place, global) in module.globals.enumerated() {
             let value: W3C.WGSL.Expression
             if place == 0, memory.size > 0 {
-                value = .i32(Int32(bitPattern: UInt32(bitPattern: memory.bottom) &+ UInt32(memory.size)))
+                value = .i32(Int32(bitPattern: UInt32(bitPattern: memory.bottom) &+ memory.size))
             } else {
                 switch global.initial.first {
                 case .i32(let number): value = .i32(number)

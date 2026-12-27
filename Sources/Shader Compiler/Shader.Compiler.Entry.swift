@@ -5,6 +5,7 @@ extension Shader.Compiler {
     struct Entry {
         var kind: Kind
         var name: String
+        var exported: String
         var index: Int
     }
 }
@@ -16,14 +17,14 @@ extension Shader.Compiler.Entry {
         for export in module.exports where export.kind == .function {
             let kinds = [("kernel_", Kind.kernel), ("function_", Kind.function), ("vertex_", Kind.vertex), ("fragment_", Kind.fragment)]
             for (prefix, kind) in kinds where export.name.hasPrefix(prefix) {
-                let entry = Self(kind: kind, name: String(export.name.dropFirst(prefix.count)), index: export.index)
+                let entry = Self(kind: kind, name: String(export.name.dropFirst(prefix.count)), exported: export.name, index: export.index)
                 let wanted: W3C.WebAssembly.Signature? =
                     switch kind {
                     case .kernel, .vertex: .init(parameters: [.i32, .i32], results: [])
                     case .fragment: .init(parameters: [.f32, .f32], results: [])
                     case .function: nil
                     }
-                if let wanted, module.signature(of: Ordinal(UInt(entry.index))) != wanted {
+                if let wanted, module.signature(at: entry.index) != wanted {
                     throw .signature(entry: export.name)
                 }
                 entries.append(entry)
@@ -35,14 +36,5 @@ extension Shader.Compiler.Entry {
 }
 
 extension Shader.Compiler.Entry {
-    var exported: String {
-        switch kind {
-        case .kernel: "kernel_\(name)"
-        case .function: "function_\(name)"
-        case .vertex: "vertex_\(name)"
-        case .fragment: "fragment_\(name)"
-        }
-    }
-
     var draws: Bool { kind == .vertex || kind == .fragment }
 }

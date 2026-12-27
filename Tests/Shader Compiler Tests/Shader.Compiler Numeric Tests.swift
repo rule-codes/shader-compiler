@@ -347,10 +347,23 @@ extension `Shader.Compiler Tests` {
         }
 
         @Test
+        func `The rest of a signed division of two constants is the language's own, at every edge`() throws {
+            let edges: [Int32] = [0, 1, -1, 2, -7, 1_640_531_527, .max - 1, .max, .min + 1, .min]
+            for first in edges {
+                for second in edges where second != 0 {
+                    let whole = second == -1 ? 0 : first % second
+                    let module = `Shader.Compiler Tests`.kernel([.i32(first), .i32(second), .numeric(.i32RemS), .localSet(0)])
+                    #expect(try `Shader.Compiler Tests`.wgsl(module, "shader_0").hasSuffix("    l0 = \(W3C.WGSL.Expression.i32(whole));"), "\(first) % \(second)")
+                }
+            }
+        }
+
+        @Test
         func `A division WebAssembly stops at is not worked out by the shader's compiler, which would refuse it`() throws {
             let rows: [(numeric: W3C.WebAssembly.Instruction.Numeric, first: Instruction, second: Int32, text: String)] = [
                 (.i32DivS, .i32(1), 0, "1i / shader_keep(0i)"), (.i32DivS, .i32(.min), -1, "(i32(-2147483648)) / shader_keep(-1i)"), (.i32RemS, .i32(1), 0, "1i % shader_keep(0i)"),
-                (.i32DivU, .i32(1), 0, "bitcast<i32>(1u / bitcast<u32>(shader_keep(0i)))"), (.i32RemU, .localGet(0), 0, "bitcast<i32>(bitcast<u32>(l0) % bitcast<u32>(shader_keep(0i)))"),
+                (.i32DivU, .i32(1), 0, "bitcast<i32>(1u / bitcast<u32>(shader_keep(0i)))"), (.i32RemU, .i32(1), 0, "bitcast<i32>(1u % bitcast<u32>(shader_keep(0i)))"),
+                (.i32RemU, .localGet(0), 0, "bitcast<i32>(bitcast<u32>(l0) % bitcast<u32>(shader_keep(0i)))"),
                 (.i32DivS, .localGet(0), 3, "l0 / 3i"),
             ]
             for row in rows {
@@ -370,6 +383,80 @@ extension `Shader.Compiler Tests` {
             for row in rows {
                 let module = `Shader.Compiler Tests`.kernel(locals: Self.locals, [.i64(row.first), .i64(row.second), .numeric(row.numeric), .localSet(2)])
                 #expect(try `Shader.Compiler Tests`.wgsl(module, "shader_0").hasSuffix("    l2 = vec2<u32>(\(row.low)u, \(row.high)u);"), "\(row)")
+            }
+        }
+
+        @Test
+        func `The smaller and the larger float in Metal are functions of their own, with a NaN and a signed zero as WebAssembly has them`() throws {
+            func pair(_ numeric: W3C.WebAssembly.Instruction.Numeric) -> Module {
+                `Shader.Compiler Tests`.kernel(locals: [.f32, .f32], [.localGet(2), .localGet(3), .numeric(numeric), .drop])
+            }
+            #expect(
+                try Shader.Compiler.metal(pair(.f32Min)).text == """
+                    struct Shader_State {
+                    };
+
+                    static inline float shader_min(float first, float second) {
+                        if (isnan(first) || isnan(second)) {
+                            return as_type<float>(2143289344u);
+                        }
+                        if (first == second) {
+                            return as_type<float>(as_type<uint>(first) | as_type<uint>(second));
+                        }
+                        return (first < second) ? first : second;
+                    }
+
+                    static __attribute__((always_inline)) void shader_0(thread Shader_State & s, int l0, int l1) {
+                        float l2 = as_type<float>(0u);
+                        float l3 = as_type<float>(0u);
+                        float t1 = shader_min(l2, l3);
+                    }
+
+                    kernel void k(uint2 id [[thread_position_in_grid]]) {
+                        Shader_State s;
+                        shader_0(s, int(id.x), int(id.y));
+                    }
+
+                    """
+            )
+            #expect(
+                try Shader.Compiler.metal(pair(.f32Max)).text == """
+                    struct Shader_State {
+                    };
+
+                    static inline float shader_max(float first, float second) {
+                        if (isnan(first) || isnan(second)) {
+                            return as_type<float>(2143289344u);
+                        }
+                        if (first == second) {
+                            return as_type<float>(as_type<uint>(first) & as_type<uint>(second));
+                        }
+                        return (first > second) ? first : second;
+                    }
+
+                    static __attribute__((always_inline)) void shader_0(thread Shader_State & s, int l0, int l1) {
+                        float l2 = as_type<float>(0u);
+                        float l3 = as_type<float>(0u);
+                        float t1 = shader_max(l2, l3);
+                    }
+
+                    kernel void k(uint2 id [[thread_position_in_grid]]) {
+                        Shader_State s;
+                        shader_0(s, int(id.x), int(id.y));
+                    }
+
+                    """
+            )
+        }
+
+        @Test
+        func `Two 32-bit constants are worked out before the text in Metal too, where no order of bits or sign matters`() throws {
+            let rows: [(numeric: W3C.WebAssembly.Instruction.Numeric, whole: UInt32)] = [
+                (.i32Add, 4), (.i32Sub, 4_294_967_288), (.i32Mul, 4_294_967_284), (.i32And, 6), (.i32Or, 4_294_967_294),
+            ]
+            for row in rows {
+                let module = `Shader.Compiler Tests`.kernel([.i32(-2), .i32(6), .numeric(row.numeric), .localSet(0)])
+                #expect(try `Shader.Compiler Tests`.metal(module, "shader_0").hasSuffix("    l0 = int(\(row.whole)u);"), "\(row)")
             }
         }
     }

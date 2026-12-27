@@ -68,7 +68,7 @@ extension Shader.Compiler.WGSL.Helper {
             .binary(.binary(at, .minus, .u32(UInt32(bitPattern: start))), .right, .u32(2))
         }
         let stack = W3C.WGSL.Expression.element(.name("shader_memory"), place(memory.bottom))
-        let inside = W3C.WGSL.Expression.binary(.binary(at, .minus, .u32(UInt32(bitPattern: memory.bottom))), .less, .u32(UInt32(memory.size)))
+        let inside = W3C.WGSL.Expression.binary(.binary(at, .minus, .u32(UInt32(bitPattern: memory.bottom))), .less, .u32(memory.size))
         let shift = W3C.WGSL.Expression.binary(.binary(at, .and, .u32(3)), .left, .u32(3))
         let word = W3C.WGSL.Expression.binary(at, .and, .u32(~3))
         let count = W3C.WGSL.Expression.name("count")
@@ -84,7 +84,7 @@ extension Shader.Compiler.WGSL.Helper {
             if memory.image.words.isEmpty {
                 body.append(.return(.u32(0)))
             } else {
-                let inImage = W3C.WGSL.Expression.binary(place(memory.image.start), .less, .u32(UInt32(memory.image.words.count)))
+                let inImage = W3C.WGSL.Expression.binary(place(memory.image.start), .less, .u32(UInt32(clamping: memory.image.words.count)))
                 body.append(.if(inImage, [.return(.element(.name(Shader.Compiler.WGSL.image), place(memory.image.start)))]))
                 body.append(.return(.u32(0)))
             }

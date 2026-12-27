@@ -19,10 +19,13 @@ extension Shader.Compiler {
         var taken: [Int32: Bool] = [:]
         var calls: Set<Key> = []
         var helpers: Set<Helper> = []
+        var depth: Int32 = 0
     }
 }
 
 extension Shader.Compiler.Use {
+    var size: UInt32 { (UInt32(bitPattern: depth) &+ 15) & ~15 }
+
     mutating func formUnion(_ other: Self) {
         reads.formUnion(other.reads)
         writes.formUnion(other.writes)

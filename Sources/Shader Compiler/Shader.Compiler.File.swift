@@ -27,11 +27,11 @@ extension Shader.Compiler.File {
         var rest = line.dropFirst(Self.mark.count)
         var language = Shader.Compiler.Language.metal
         if rest.hasPrefix(" (") {
-            guard let close = rest.firstIndex(of: ")"), let named = Shader.Compiler.Language(rawValue: String(rest[rest.index(rest.startIndex, offsetBy: 2)..<close])) else {
-                return nil
-            }
+            rest = rest.dropFirst(2)
+            let name = rest.prefix { $0 != ")" }
+            guard let named = Shader.Compiler.Language(rawValue: String(name)) else { return nil }
             language = named
-            rest = rest[rest.index(after: close)...]
+            rest = rest.dropFirst(name.count).dropFirst()
         }
         guard rest.hasPrefix(": ") else { return nil }
         let parts = rest.dropFirst(2).split(separator: ",", maxSplits: 2).map { part in
@@ -54,7 +54,7 @@ extension Shader.Compiler.File {
     }
 
     public func contents(_ texts: [String: String]) -> String {
-        let size = texts.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count + 64 }
+        let size = texts.reduce(0) { $0 &+ $1.key.utf8.count &+ $1.value.utf8.count &+ 64 }
         return contents(type: "[Swift.String: Swift.String]", size: size) { indent, out in
             out += indent
             out += "    package static let "
@@ -92,19 +92,20 @@ extension Shader.Compiler.File {
     }
 
     private static func append(_ text: String, _ indent: String, _ inner: String, to out: inout String) {
-        var rest = Substring(text)
-        while true {
-            let end = rest.firstIndex(of: "\n") ?? rest.endIndex
-            let line = rest[..<end]
+        func append(_ line: Substring, to out: inout String) {
             if !line.isEmpty {
                 out += indent
                 out += inner
                 out += line
             }
             out += "\n"
-            guard end < rest.endIndex else { return }
+        }
+        var rest = Substring(text)
+        while let end = rest.firstIndex(of: "\n") {
+            append(rest[..<end], to: &out)
             rest = rest[rest.index(after: end)...]
         }
+        append(rest, to: &out)
     }
 
     private func contents(type: String?, size: Int, _ body: (String, inout String) -> Void) -> String {
@@ -112,7 +113,7 @@ extension Shader.Compiler.File {
         let holder = constant.dropLast(name.count + 1)
         let module = constant.prefix { $0 != "." }
         var out = ""
-        out.reserveCapacity(512 + size + 2 * constant.utf8.count + target.utf8.count + (condition?.utf8.count ?? 0))
+        out.reserveCapacity(512 &+ size &+ 2 &* constant.utf8.count &+ target.utf8.count &+ (condition?.utf8.count ?? 0))
         out += Self.mark
         if language != .metal {
             out += " ("

@@ -210,5 +210,205 @@ extension `Shader.Compiler Tests` {
             #expect(throws: Shader.Compiler.Error.stage(entry: "vertex_blit")) { _ = try Shader.Compiler.wgsl(module) }
             #expect(throws: Shader.Compiler.Error.stage(entry: "vertex_blit")) { _ = try Shader.Compiler.metal(module) }
         }
+
+        @Test
+        func `The stages of a module are one text in Metal's language, whole`() throws {
+            #expect(
+                try Shader.Compiler.metal(`Shader.Compiler Tests`.stages).text == """
+                    struct Shader_State {
+                        device const uint * r4;
+                        texture2d<float> t1;
+                        texture2d<float> t3;
+                        texture2d<float, access::write> u5;
+                        sampler between;
+                        float4 texel;
+                        float4 position;
+                        float4 v0;
+                        uint4 f2;
+                        float result0;
+                        float result1;
+                        float result2;
+                        float result3;
+                    };
+
+                    static __attribute__((always_inline)) void shader_10(thread Shader_State & s, int l0, int l1) {
+                        s.position = float4(as_type<float>(1065353216u), as_type<float>(0u), as_type<float>(0u), as_type<float>(1065353216u));
+                        s.v0 = float4(as_type<float>(1065353216u), as_type<float>(0u), as_type<float>(0u), as_type<float>(0u));
+                        int t1 = int(s.r4[2u]);
+                        s.f2 = uint4(uint(l1), uint(t1), uint(int(0u)), uint(int(0u)));
+                    }
+
+                    static __attribute__((always_inline)) void shader_11(thread Shader_State & s, float l0, float l1) {
+                        s.texel = s.t3.sample(s.between, float2(l0, l1) / float2(s.t3.get_width(), s.t3.get_height()));
+                        int t1 = int(s.f2[0u]);
+                        float t2 = s.texel[0u];
+                        s.result0 = t2;
+                        float t3 = s.texel[1u];
+                        s.result1 = t3;
+                        float t4 = s.texel[2u];
+                        s.result2 = t4;
+                        float t5 = s.texel[3u];
+                        s.result3 = t5;
+                    }
+
+                    static __attribute__((always_inline)) void shader_12(thread Shader_State & s, int l0, int l1) {
+                        s.texel = s.t1.read(uint2(uint(l0), uint(l1)));
+                        float t1 = s.texel[0u];
+                        float t2 = s.texel[1u];
+                        float t3 = s.texel[2u];
+                        float t4 = s.texel[3u];
+                        s.u5.write(float4(t1, t2, t3, t4), uint2(uint(l0), uint(l1)));
+                    }
+
+                    struct Shader_Handed_blit {
+                        float4 position [[position]];
+                        float4 v0 [[user(locn0)]];
+                        uint4 f2 [[user(locn2), flat]];
+                    };
+
+                    vertex Shader_Handed_blit vertex_blit(uint corner [[vertex_id]], uint instance [[instance_id]], device const uint * b4 [[buffer(4)]]) {
+                        Shader_State s;
+                        s.r4 = b4;
+                        shader_10(s, int(corner), int(instance));
+                        Shader_Handed_blit handed;
+                        handed.position = s.position;
+                        handed.v0 = s.v0;
+                        handed.f2 = s.f2;
+                        return handed;
+                    }
+
+                    struct Shader_Taken_blit {
+                        float4 position [[position]];
+                        uint4 f2 [[user(locn2), flat]];
+                    };
+
+                    fragment float4 fragment_blit(Shader_Taken_blit taken [[stage_in]], texture2d<float> t3 [[texture(4)]], sampler between [[sampler(0)]]) {
+                        Shader_State s;
+                        s.t3 = t3;
+                        s.between = between;
+                        s.f2 = taken.f2;
+                        shader_11(s, taken.position.x, taken.position.y);
+                        return float4(s.result0, s.result1, s.result2, s.result3);
+                    }
+
+                    kernel void copy(texture2d<float> t1 [[texture(2)]], texture2d<float, access::write> u5 [[texture(6)]], uint2 id [[thread_position_in_grid]]) {
+                        Shader_State s;
+                        s.t1 = t1;
+                        s.u5 = u5;
+                        shader_12(s, int(id.x), int(id.y));
+                    }
+
+                    """
+            )
+        }
+
+        @Test
+        func `A vertex stage and a kernel are each a whole module in WGSL`() throws {
+            let texts = try Shader.Compiler.wgsl(`Shader.Compiler Tests`.stages)
+            #expect(
+                texts["vertex_blit"]?.text == """
+                    struct Shader_Dispatch {
+                        grid: vec4<u32>,
+                        bases: array<vec4<u32>, 8>,
+                    }
+
+                    @group(0) @binding(0) var<storage, read> heap: array<u32>;
+
+                    @group(0) @binding(1) var<uniform> dispatch: Shader_Dispatch;
+
+                    var<private> shader_position: vec4<f32>;
+
+                    var<private> shader_v0: vec4<f32>;
+
+                    var<private> shader_f2: vec4<u32>;
+
+                    fn shader_10(p0: i32, p1: i32) {
+                        var l0: i32 = p0;
+                        var l1: i32 = p1;
+                        shader_position = vec4<f32>(0x1.0p0f, 0.0f, 0.0f, 0x1.0p0f);
+                        shader_v0 = vec4<f32>(0x1.0p0f, 0.0f, 0.0f, 0.0f);
+                        let t1 = bitcast<i32>(heap[dispatch.bases[1u].x + 2u]);
+                        shader_f2 = vec4<u32>(bitcast<u32>(l1), bitcast<u32>(t1), 0u, 0u);
+                    }
+
+                    struct Shader_Handed {
+                        @builtin(position) position: vec4<f32>,
+                        @location(0) v0: vec4<f32>,
+                        @location(2) @interpolate(flat) f2: vec4<u32>,
+                    }
+
+                    @vertex
+                    fn vertex_blit(@builtin(vertex_index) corner: u32, @builtin(instance_index) instance: u32) -> Shader_Handed {
+                        shader_10(i32(corner), i32(instance));
+                        return Shader_Handed(shader_position, shader_v0, shader_f2);
+                    }
+
+                    """
+            )
+            #expect(
+                texts["copy"]?.text == """
+                    struct Shader_Dispatch {
+                        grid: vec4<u32>,
+                        bases: array<vec4<u32>, 8>,
+                    }
+
+                    @group(0) @binding(0) var<storage, read_write> heap: array<u32>;
+
+                    @group(0) @binding(1) var<uniform> dispatch: Shader_Dispatch;
+
+                    @group(1) @binding(1) var shader_texture1: texture_2d<f32>;
+
+                    @group(1) @binding(5) var shader_texture5: texture_storage_2d<rgba16float, write>;
+
+                    var<private> shader_texel: vec4<f32>;
+
+                    fn shader_12(p0: i32, p1: i32) {
+                        var l0: i32 = p0;
+                        var l1: i32 = p1;
+                        shader_texel = textureLoad(shader_texture1, vec2<u32>(bitcast<u32>(l0), bitcast<u32>(l1)), 0i);
+                        let t1 = shader_texel[0u];
+                        let t2 = shader_texel[1u];
+                        let t3 = shader_texel[2u];
+                        let t4 = shader_texel[3u];
+                        textureStore(shader_texture5, vec2<u32>(bitcast<u32>(l0), bitcast<u32>(l1)), vec4<f32>(t1, t2, t3, t4));
+                    }
+
+                    @compute @workgroup_size(64, 1, 1)
+                    fn copy(@builtin(global_invocation_id) id: vec3<u32>) {
+                        if ((id.x >= dispatch.grid.x) || (id.y >= dispatch.grid.y)) {
+                            return;
+                        }
+                        shader_12(i32(id.x), i32(id.y));
+                    }
+
+                    """
+            )
+        }
+
+        static func inner(_ module: Module) -> Module {
+            var module = module
+            for index in module.exports.indices {
+                let entry = module.exports[index].index
+                let place = entry - module.imports.count
+                module.exports[index].index = module.imports.count + module.functions.count
+                module.functions.append(.init(type: Ordinal(UInt(module.functions[place].type)), locals: [], body: [.localGet(0), .localGet(1), .call(entry)]))
+            }
+            return module
+        }
+
+        @Test
+        func `What a stage uses through a function it calls is its own, as if it stood in the stage`() throws {
+            func outline(_ text: String?) -> [Substring] {
+                (text ?? "").split(separator: "\n").filter { !$0.contains("shader_1") }
+            }
+            let stages = `Shader.Compiler Tests`.stages
+            let metal = outline(try Shader.Compiler.metal(Self.inner(stages)).text)
+            #expect(outline(try Shader.Compiler.metal(stages).text).filter { !metal.contains($0) } == [])
+            let texts = try Shader.Compiler.wgsl(Self.inner(stages))
+            for (name, source) in try Shader.Compiler.wgsl(stages) {
+                let whole = outline(texts[name]?.text)
+                #expect(outline(source.text).filter { !whole.contains($0) } == [], "\(name)")
+            }
+        }
     }
 }

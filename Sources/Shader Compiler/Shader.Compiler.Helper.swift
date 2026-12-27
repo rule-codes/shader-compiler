@@ -43,7 +43,7 @@ extension Shader.Compiler.Helper {
             .binary(.binary(at, .minus, .uint(UInt32(bitPattern: start))), .right, .uint(2))
         }
         let stack = Apple.MetalShadingLanguage.Expression.element(.member(s, "memory"), place(memory.bottom))
-        let inside = Apple.MetalShadingLanguage.Expression.binary(.binary(at, .minus, .uint(UInt32(bitPattern: memory.bottom))), .less, .uint(UInt32(memory.size)))
+        let inside = Apple.MetalShadingLanguage.Expression.binary(.binary(at, .minus, .uint(UInt32(bitPattern: memory.bottom))), .less, .uint(memory.size))
         let shift = Apple.MetalShadingLanguage.Expression.binary(.binary(at, .and, .uint(3)), .left, .uint(3))
         let word = Apple.MetalShadingLanguage.Expression.binary(at, .and, .uint(~3))
         switch self {
@@ -56,7 +56,7 @@ extension Shader.Compiler.Helper {
             if memory.image.words.isEmpty {
                 body.append(.return(.uint(0)))
             } else {
-                let inImage = Apple.MetalShadingLanguage.Expression.binary(place(memory.image.start), .less, .uint(UInt32(memory.image.words.count)))
+                let inImage = Apple.MetalShadingLanguage.Expression.binary(place(memory.image.start), .less, .uint(UInt32(clamping: memory.image.words.count)))
                 body.append(.return(.conditional(inImage, .element(.name(Shader.Compiler.Image.name), place(memory.image.start)), .uint(0))))
             }
             return inner(.uint, [state, address], body)
