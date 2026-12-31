@@ -10,6 +10,7 @@ Licence: AGPL 3.0 only, or the [commercial licence](https://rule.codes/licence),
 
 - `.package(url: "https://github.com/rule-codes/shader-compiler", branch: "main")`
 - `.product(name: "Shader Compiler", package: "shader-compiler")`
+- `.product(name: "Shader Compiler Package", package: "shader-compiler")`, which needs `traits: ["Package"]` on the `.package` line
 
 Module `Either` here has the same name as the one of pointfreeco/swift-prelude; to use both, write:
 
@@ -22,6 +23,11 @@ Module `Tagged` here has the same name as the one of pointfreeco/swift-tagged; t
 ## Products
 
 - `Shader Compiler` (library)
+- `Shader Compiler Package` (library)
+
+## Traits
+
+- `Package`
 
 ## Platforms
 
