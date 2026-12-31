@@ -1,5 +1,6 @@
 #if Package && (os(macOS) || os(Linux))
     import File_System
+    import Git
     import Shader_Compiler
     import Shader_Compiler_Package
     import Testing
