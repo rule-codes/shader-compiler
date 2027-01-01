@@ -285,9 +285,9 @@ extension `Shader.Compiler Tests` {
 
         @Test
         func `Filling and copying bring the functions they call, and no others are needed`() throws {
-            let near = Self.framed([.localGet(2), .i32(0), .i32(8), .memoryFill])
+            let near = Self.framed([.localGet(2), .i32(0), .i32(8), .memoryFill(0)])
             #expect(try Shader.Compiler.wgsl(near)["k"]?.text.contains("fn shader_store_stack(at: u32, value: u32) {") == true)
-            let any = `Shader.Compiler Tests`.kernel([.localGet(0), .i32(0), .localGet(1), .memoryFill])
+            let any = `Shader.Compiler Tests`.kernel([.localGet(0), .i32(0), .localGet(1), .memoryFill(0)])
             #expect(try Shader.Compiler.wgsl(any)["k"]?.text.contains("fn shader_store_byte(at: u32, value: u32) {") == true)
             #expect(try Shader.Compiler.metal(any).text.contains("static inline void shader_store_byte("))
         }

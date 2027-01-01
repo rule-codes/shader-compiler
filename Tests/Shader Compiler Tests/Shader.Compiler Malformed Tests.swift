@@ -195,7 +195,20 @@ extension `Shader.Compiler Tests` {
                 [.f64(0), .drop], [.i32(0), .load(.f64Load, Self.near), .drop], [.i32(0), .i32(0), .store(.f64Store, Self.near)], [.numeric(.f64Add)], [.f32(0), .saturating(.i32TruncSatF64S)],
             ]
             for body in doubles { Self.refused(`Shader.Compiler Tests`.kernel(body), .value(.f64, function: 0)) }
-            Self.refused(`Shader.Compiler Tests`.kernel([.memorySize]), .instruction("memorySize", function: 0))
+            Self.refused(`Shader.Compiler Tests`.kernel([.memorySize(0)]), .instruction("memorySize(0)", function: 0))
+        }
+
+        @Test
+        func `An instruction on a memory past the first, and a tail call, is refused by its name`() {
+            let second = W3C.WebAssembly.Instruction.Address(memory: Ordinal(UInt(1)), offset: 0, alignment: 2)
+            let refused: [Instruction] = [
+                .load(.i32Load, second), .store(.i32Store, second), .memoryFill(1), .memoryCopy(to: 1, from: 0), .memoryCopy(to: 0, from: 1),
+                .returnCall(0), .returnCallIndirect(type: 0, table: 0),
+            ]
+            for instruction in refused {
+                let body: [Instruction] = [.i32(0), .i32(0), .i32(0), instruction]
+                Self.refused(`Shader.Compiler Tests`.kernel(body), .instruction("\(instruction)", function: 0))
+            }
         }
 
         @Test

@@ -347,10 +347,10 @@ extension Shader.Compiler.Body {
         case .i64(let number): push(.i64, .convert(.long, [.ulong(UInt64(bitPattern: number))]))
         case .f32(let bits): push(.f32, .float(bits))
         case .f64: throw .value(.f64, function: index)
-        case .load(let load, let address): try self.load(load, address, &out)
-        case .store(let store, let address): try self.store(store, address, &out)
-        case .memoryCopy: try fill(&out, copying: true)
-        case .memoryFill: try fill(&out, copying: false)
+        case .load(let load, let address) where address.memory == 0: try self.load(load, address, &out)
+        case .store(let store, let address) where address.memory == 0: try self.store(store, address, &out)
+        case .memoryCopy(to: 0, from: 0): try fill(&out, copying: true)
+        case .memoryFill(0): try fill(&out, copying: false)
         case .numeric(let numeric): try self.numeric(numeric, &out)
 
         case .saturating(let saturating):

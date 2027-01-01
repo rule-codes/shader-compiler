@@ -13,7 +13,7 @@ extension Shader.Compiler {
             var pieces: [(start: Int32, bytes: [Byte])] = []
             pieces.reserveCapacity(module.data.count)
             let hashes = Self.segments(named: Self.hash, in: module)
-            for (index, data) in module.data.enumerated() where !hashes.contains(index) {
+            for (index, data) in module.data.enumerated() where data.memory == 0 && !hashes.contains(index) {
                 guard case .i32(let start)? = data.offset?.first else { continue }
                 pieces.append((start, data.bytes))
             }

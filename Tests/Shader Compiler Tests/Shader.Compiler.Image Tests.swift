@@ -59,11 +59,14 @@ extension `Shader.Compiler Tests` {
         }
 
         @Test
-        func `Data without a known place in memory is not in the image`() {
+        func `Data of another memory, or without a known place in memory, is not in the image`() {
             var module = Self.module(named: false)
             module.data[0].offset = nil
             #expect(Shader.Compiler.Image(module).words == [0x0403_0201])
             module.data[0].offset = [.globalGet(0)]
+            #expect(Shader.Compiler.Image(module).words == [0x0403_0201])
+            module.data[0].offset = [.i32(1024)]
+            module.data[0].memory = 1
             #expect(Shader.Compiler.Image(module).words == [0x0403_0201])
             module.data = []
             #expect(Shader.Compiler.Image(module).words.isEmpty)

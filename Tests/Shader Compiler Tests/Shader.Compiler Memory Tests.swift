@@ -268,7 +268,7 @@ extension `Shader.Compiler Tests` {
 
         @Test
         func `Filling a known part of the frame with zero is one store for each word, and any other is a loop over bytes`() throws {
-            let known: [Instruction] = [.localGet(2), .i32(0), .i32(8), .memoryFill]
+            let known: [Instruction] = [.localGet(2), .i32(0), .i32(8), .memoryFill(0)]
             #expect(
                 try Self.metal(known) == """
                         uint t3 = 0u;
@@ -283,7 +283,7 @@ extension `Shader.Compiler Tests` {
                         shader_store_stack(bitcast<u32>(l2) + 4u, 0u);
                     """
             )
-            let other: [Instruction] = [.localGet(0), .localGet(1), .i32(3), .memoryFill]
+            let other: [Instruction] = [.localGet(0), .localGet(1), .i32(3), .memoryFill(0)]
             #expect(
                 try Self.metal(other) == """
                         uint t3 = 0u;
@@ -309,7 +309,7 @@ extension `Shader.Compiler Tests` {
 
         @Test
         func `Copying within the frame reads all words first, and any other copy runs backwards where its places overlap`() throws {
-            let known: [Instruction] = [.localGet(2), .localGet(2), .i32(16), .numeric(.i32Add), .i32(8), .memoryCopy]
+            let known: [Instruction] = [.localGet(2), .localGet(2), .i32(16), .numeric(.i32Add), .i32(8), .memoryCopy(to: 0, from: 0)]
             #expect(
                 try Self.metal(known) == """
                         int t3 = int(uint(l2) + 16u);
@@ -330,7 +330,7 @@ extension `Shader.Compiler Tests` {
                         shader_store_stack(bitcast<u32>(l2) + 4u, t6);
                     """
             )
-            let other: [Instruction] = [.localGet(0), .localGet(1), .i32(8), .memoryCopy]
+            let other: [Instruction] = [.localGet(0), .localGet(1), .i32(8), .memoryCopy(to: 0, from: 0)]
             #expect(
                 try Self.metal(other) == """
                         uint t3 = 0u;
@@ -356,7 +356,7 @@ extension `Shader.Compiler Tests` {
 
         @Test
         func `A length above half the address space is a loop, not a negative number of words`() throws {
-            let huge: [Instruction] = [.localGet(2), .i32(0), .i32(-4), .memoryFill]
+            let huge: [Instruction] = [.localGet(2), .i32(0), .i32(-4), .memoryFill(0)]
             #expect(try Self.metal(huge).contains("while (t3 < uint(int(4294967292u))) {"))
             #expect(try Self.wgsl(huge).contains("if (!(t3 < 4294967292u)) {"))
         }
