@@ -10,12 +10,12 @@ extension `Shader.Compiler Tests` {
             var module = W3C.WebAssembly.Module()
             module.data = [
                 .init(memory: Ordinal(UInt(0)), offset: [.i32(1024)], bytes: (0..<16).map { Byte(bitPattern: UInt8($0) &* 37) }),
-                .init(memory: Ordinal(UInt(0)), offset: [.i32(2048)], bytes: [1, 2, 3, 4].map { Byte(bitPattern: $0) }),
+                .init(memory: Ordinal(UInt(0)), offset: [.i32(2048)], bytes: [Byte](bitPatterns: [1, 2, 3, 4])),
             ]
             guard named else { return module }
             let names: [UInt8] = [2, 0, 14] + Array(".swift_modhash".utf8) + [1, 7] + Array(".rodata".utf8)
             let section: [UInt8] = [9, UInt8(names.count)] + names
-            module.custom = [.init(name: "name", bytes: section.map { Byte(bitPattern: $0) })]
+            module.custom = [.init(name: "name", bytes: [Byte](bitPatterns: section))]
             return module
         }
 

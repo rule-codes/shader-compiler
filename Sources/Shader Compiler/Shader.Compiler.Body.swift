@@ -264,7 +264,7 @@ extension Shader.Compiler.Body {
         if named, !loop {
             out.append(.if(.binary(Self.target, .equal, .uint(id)), [.assign(Self.target, .uint(0))]))
         }
-        if let around = frames.last, frames.contains(where: \.named) {
+        if let around = frames.last, frames.contains(where: { $0.named }) {
             let goes: [Apple.MetalShadingLanguage.Statement] =
                 around.loop && around.named
                 ? [.if(.binary(Self.target, .equal, .uint(around.id)), [.assign(Self.target, .uint(0)), .continue]), .break]

@@ -12,7 +12,7 @@ extension `Shader.Compiler Tests` {
             let frame: [Instruction] = [.globalGet(0), .i32(32), .numeric(.i32Sub), .localTee(2), .globalSet(0)]
             var module = `Shader.Compiler Tests`.kernel(locals: [.i32, .i64, .f32], frame + body)
             module.globals = [.init(kind: .init(value: .i32, mutable: true), initial: [.i32(1024)])]
-            module.data = [.init(memory: Ordinal(UInt(0)), offset: [.i32(2048)], bytes: [1, 2, 3, 4].map { Byte(bitPattern: $0) })]
+            module.data = [.init(memory: Ordinal(UInt(0)), offset: [.i32(2048)], bytes: [Byte](bitPatterns: [1, 2, 3, 4]))]
             return module
         }
 

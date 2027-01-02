@@ -86,7 +86,7 @@ extension Shader.Compiler.Unit {
         let analysed = try analyse()
         var all = Shader.Compiler.Use()
         for use in uses.values { all.formUnion(use) }
-        let memory = Shader.Compiler.Memory(top: top, size: analysed.lazy.map(\.use.size).reduce(0, max), image: image)
+        let memory = Shader.Compiler.Memory(top: top, size: analysed.lazy.map({ $0.use.size }).reduce(0, max), image: image)
         var items: [Apple.MetalShadingLanguage.Source.Item] = [.structure(state(all, memory: memory))]
         if !image.words.isEmpty, !all.helpers.isDisjoint(with: Shader.Compiler.Helper.loading) { items.append(image.item) }
         items += Shader.Compiler.Helper.needed(by: all.helpers).map { .function($0.function(memory)) }
@@ -184,7 +184,7 @@ extension Shader.Compiler.Unit {
         let parameters = [Apple.MetalShadingLanguage.Function.Parameter(.uint, "corner", .vertexID), .init(.uint, "instance", .instanceID)] + bound(use)
         let call = Apple.MetalShadingLanguage.Expression.call(key(entry).name, [Self.state, .convert(.int, [.name("corner")]), .convert(.int, [.name("instance")])])
         var body = making(entry, use, memory) + [.evaluate(call), .declare(.structure(name), "handed", nil)]
-        body += (["position"] + places.map(\.name)).map { .assign(.member(.name("handed"), $0), .member(Self.state, $0)) }
+        body += (["position"] + places.map({ $0.name })).map { .assign(.member(.name("handed"), $0), .member(Self.state, $0)) }
         body.append(.return(.name("handed")))
         return [.structure(structure), .function(.init(role: .vertex, result: .structure(name), name: "vertex_\(entry.name)", parameters: parameters, body: body))]
     }
@@ -230,7 +230,7 @@ extension Shader.Compiler.Unit {
         let call = Apple.MetalShadingLanguage.Expression.call(key(entry).name, [Self.state] + parameters.map { .name($0.name) })
         let results = use.results.sorted()
         if results.isEmpty {
-            let kind = signature.results.first.flatMap(\.metal) ?? .void
+            let kind = signature.results.first.flatMap({ $0.metal }) ?? .void
             let last: Apple.MetalShadingLanguage.Statement = kind == .void ? .evaluate(call) : .return(call)
             return .init(role: .inline, result: kind, name: entry.name, parameters: parameters, body: making(entry, use, memory) + [last])
         }

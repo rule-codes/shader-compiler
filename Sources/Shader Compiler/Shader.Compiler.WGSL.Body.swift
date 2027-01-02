@@ -259,7 +259,7 @@ extension Shader.Compiler.WGSL.Body {
         if named, !loop {
             out.append(.if(.binary(Self.target, .equal, .u32(id)), [.assign(Self.target, .u32(0))]))
         }
-        if let around = frames.last, frames.contains(where: \.named) {
+        if let around = frames.last, frames.contains(where: { $0.named }) {
             let goes: [W3C.WGSL.Statement] =
                 around.loop && around.named
                 ? [.if(.binary(Self.target, .equal, .u32(around.id)), [.assign(Self.target, .u32(0)), .continue]), .break]

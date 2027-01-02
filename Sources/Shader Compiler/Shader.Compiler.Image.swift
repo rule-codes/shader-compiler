@@ -17,7 +17,7 @@ extension Shader.Compiler {
                 guard case .i32(let start)? = data.offset?.first else { continue }
                 pieces.append((start, data.bytes))
             }
-            guard let low = pieces.lazy.map(\.start).min(), let high = pieces.lazy.map({ Int($0.start) &+ $0.bytes.count }).max() else { return }
+            guard let low = pieces.lazy.map({ $0.start }).min(), let high = pieces.lazy.map({ Int($0.start) &+ $0.bytes.count }).max() else { return }
             let base = low & ~3
             var words = [UInt32](repeating: 0, count: max(0, (high &- Int(base) &+ 3) / 4))
             for piece in pieces {
@@ -53,7 +53,7 @@ extension Shader.Compiler.Image {
                 guard id.bitPattern == 9, let count = number(&names) else { continue }
                 for _ in 0..<count {
                     guard let index = number(&names), let length = number(&names), names.count >= length else { break }
-                    if String(decoding: names.prefix(length).map(\.bitPattern), as: UTF8.self) == name { found.insert(index) }
+                    if String(decoding: names.prefix(length), as: UTF8.self) == name { found.insert(index) }
                     names = names.dropFirst(length)
                 }
             }

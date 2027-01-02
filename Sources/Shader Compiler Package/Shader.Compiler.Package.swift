@@ -60,7 +60,7 @@
 
         public func write(_ generated: Generated) throws(Error) {
             let path = try path(generated.path.description)
-            let bytes = generated.wanted.utf8.map(Byte.init(bitPattern:))
+            let bytes = [Byte](bitPatterns: generated.wanted.utf8)
             do throws(File_System::File.System.Write.Atomic.Error) {
                 try File_System::File(path).write.atomic(contentsOf: bytes)
             } catch {
@@ -72,7 +72,7 @@
             do throws(Shader.Compiler.Error) {
                 switch file.language {
                 case .metal: return file.contents(try Shader.Compiler.metal(module).text)
-                case .wgsl: return file.contents(try Shader.Compiler.wgsl(module).mapValues(\.text))
+                case .wgsl: return file.contents(try Shader.Compiler.wgsl(module).mapValues({ $0.text }))
                 }
             } catch {
                 throw .text(file, error)
