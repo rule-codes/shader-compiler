@@ -9,7 +9,9 @@ extension Shader.Compiler {
         let key: Shader.Compiler.Key
         let surveyed: [Int: Shader.Compiler.Use]
         let numbering: [Int: [Int: Shader.Compiler.Access]]
+        let unread: [Int: Set<Int>]
         var numbered: [Int: Shader.Compiler.Access] = [:]
+        var reads: [Int: Int] = [:]
         var locals: [W3C.WebAssembly.Value] = []
         var results: [W3C.WebAssembly.Value] = []
         var stack: [Entry] = []
@@ -29,12 +31,14 @@ extension Shader.Compiler {
             module: W3C.WebAssembly.Module,
             key: Shader.Compiler.Key,
             numbering: [Int: [Int: Shader.Compiler.Access]],
+            unread: [Int: Set<Int>],
             surveyed: [Int: Shader.Compiler.Use]
         ) {
             self.module = module
             self.key = key
             self.surveyed = surveyed
             self.numbering = numbering
+            self.unread = unread
         }
     }
 }
@@ -135,7 +139,7 @@ extension Shader.Compiler.Body {
 
     mutating func keep(local: Int? = nil, _ out: inout [Apple.MetalShadingLanguage.Statement]) throws(Shader.Compiler.Error) {
         for place in stack.indices {
-            guard case .name(let name) = stack[place].expression, name.hasPrefix("l"), local.map({ name == "l\($0)" }) ?? true else { continue }
+            guard let held = self.local(stack[place].expression), local.map({ held == $0 }) ?? true, numbering[index]?[held] == nil else { continue }
             made += 1
             out.append(.declare(try kind(stack[place].value), "t\(made)", stack[place].expression))
             if stacked(stack[place].expression) { stacked.insert("t\(made)") }
@@ -322,6 +326,7 @@ extension Shader.Compiler.Body {
             if let fixed = fixed[number] {
                 push(.i32, .convert(.int, [.uint(UInt32(bitPattern: fixed))]))
             } else {
+                reads[number, default: 0] += 1
                 push(locals[number], .name("l\(number)"))
             }
 
@@ -334,6 +339,7 @@ extension Shader.Compiler.Body {
             if let whole = fixed[number] {
                 push(.i32, .convert(.int, [.uint(UInt32(bitPattern: whole))]))
             } else {
+                reads[number, default: 0] += 1
                 push(entry.value, .name("l\(number)"))
             }
 
@@ -401,7 +407,11 @@ extension Shader.Compiler.Body {
         for (place, argument) in arguments.enumerated() {
             if let access = numbering[callee]?[place] {
                 given.append(try buffer(argument, access))
+            } else if unread[callee]?.contains(place) == true {
+                if let local = local(argument) { reads[local, default: 0] -= 1 }
+                given.append(Self.zero(signature.parameters[place]))
             } else {
+                if let local = local(argument), numbering[index]?[local] != nil { throw .constant(function: index) }
                 given.append(argument)
             }
         }
@@ -433,18 +443,22 @@ extension Shader.Compiler.Body {
         return number
     }
 
+    private func local(_ expression: Apple.MetalShadingLanguage.Expression) -> Int? {
+        guard case .name(let name) = expression, name.hasPrefix("l") else { return nil }
+        return Int(name.dropFirst())
+    }
+
     private mutating func buffer(_ expression: Apple.MetalShadingLanguage.Expression, _ access: Shader.Compiler.Access) throws(Shader.Compiler.Error) -> Apple.MetalShadingLanguage.Expression {
         if let number = Self.number(expression) {
             if access.written { use.writes.insert(number) } else { use.reads.insert(number) }
             return .member(Shader.Compiler.Unit.state, access.written ? "w\(number)" : "r\(number)")
         }
-        guard !entry, case .name(let name) = expression, name.hasPrefix("l"), let local = Int(name.dropFirst()),
+        guard !entry, let local = local(expression),
             let signature = module.signature(at: index), (0..<signature.parameters.count).contains(local),
             module.function(at: index)?.body.assigned.contains(local) == false
         else { throw .constant(function: index) }
-        if let known = numbered[local], known.written { return .name(name) }
-        numbered[local] = access
-        return .name(name)
+        if numbered[local]?.written != true { numbered[local] = access }
+        return expression
     }
 
     private mutating func outside(

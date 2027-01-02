@@ -8,7 +8,7 @@ extension `Shader.Compiler Tests` {
         static let near = W3C.WebAssembly.Instruction.Address(offset: 0, alignment: 2)
 
         static func body(_ module: Module, _ function: Int) throws(Shader.Compiler.Error) {
-            var body = Shader.Compiler.WGSL.Body(module: module, key: .init(index: function), numbering: [:], surveyed: [:])
+            var body = Shader.Compiler.WGSL.Body(module: module, key: .init(index: function), numbering: [:], unread: [:], surveyed: [:])
             body.entry = true
             _ = try body.function()
         }

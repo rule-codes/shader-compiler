@@ -33,8 +33,8 @@ extension `Shader.Compiler Tests` {
         func `A function that gives nothing is called for what it does`() throws {
             var module = `Shader.Compiler Tests`.kernel([.localGet(0), .localGet(1), .call(1)])
             module.functions.append(.init(type: Ordinal(UInt(0)), locals: [], body: []))
-            #expect(try `Shader.Compiler Tests`.metal(module, "shader_0").hasSuffix("    shader_1(s, l0, l1);"))
-            #expect(try `Shader.Compiler Tests`.wgsl(module, "shader_0").hasSuffix("    shader_1(l0, l1);"))
+            #expect(try `Shader.Compiler Tests`.metal(module, "shader_0").hasSuffix("    shader_1(s, int(0u), int(0u));"))
+            #expect(try `Shader.Compiler Tests`.wgsl(module, "shader_0").hasSuffix("    shader_1(0i, 0i);"))
         }
 
         @Test

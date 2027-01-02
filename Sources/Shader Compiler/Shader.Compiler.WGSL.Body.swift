@@ -9,6 +9,7 @@ extension Shader.Compiler.WGSL {
         let key: Shader.Compiler.Key
         let surveyed: [Int: Shader.Compiler.Use]
         let numbering: [Int: [Int: Shader.Compiler.Access]]
+        let unread: [Int: Set<Int>]
         var locals: [W3C.WebAssembly.Value] = []
         var results: [W3C.WebAssembly.Value] = []
         var stack: [Entry] = []
@@ -31,12 +32,14 @@ extension Shader.Compiler.WGSL {
             module: W3C.WebAssembly.Module,
             key: Shader.Compiler.Key,
             numbering: [Int: [Int: Shader.Compiler.Access]],
+            unread: [Int: Set<Int>],
             surveyed: [Int: Shader.Compiler.Use]
         ) {
             self.module = module
             self.key = key
             self.surveyed = surveyed
             self.numbering = numbering
+            self.unread = unread
         }
     }
 }
@@ -398,7 +401,13 @@ extension Shader.Compiler.WGSL.Body {
         var given: [W3C.WGSL.Expression] = []
         given.reserveCapacity(arguments.count)
         for (place, argument) in arguments.enumerated() {
-            given.append(numbering[callee]?[place] != nil ? try buffer(argument) : argument)
+            if numbering[callee]?[place] != nil {
+                given.append(try buffer(argument))
+            } else if unread[callee]?.contains(place) == true {
+                given.append(Self.zero(signature.parameters[place]))
+            } else {
+                given.append(argument)
+            }
         }
         if let result = signature.results.first {
             try make(result, .call(called.name, given), &out)

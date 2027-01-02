@@ -12,6 +12,7 @@ extension Shader.Compiler {
         var surveyed: [Int: Use] = [:]
         var uses: [Key: Use] = [:]
         var numbering: [Int: [Int: Access]] = [:]
+        var unread: [Int: Set<Int>] = [:]
         var reaching: Set<Int> = []
         var order: [Shader.Compiler.Key] = []
         let image: Image
@@ -39,10 +40,11 @@ extension Shader.Compiler.Unit {
         guard let function = module.function(at: index) else { throw .malformed(function: index) }
         let callees = function.body.callees.subtracting(0..<module.imported.count)
         for callee in callees.sorted() { try survey(callee) }
-        var body = Shader.Compiler.Body(module: module, key: .init(index: index), numbering: numbering, surveyed: surveyed)
+        var body = Shader.Compiler.Body(module: module, key: .init(index: index), numbering: numbering, unread: unread, surveyed: surveyed)
         body.entry = entries.contains { $0.index == index }
         _ = try body.function()
         numbering[index] = body.numbered
+        unread[index] = Set((module.signature(at: index)?.parameters ?? []).indices.filter { body.reads[$0, default: 0] == 0 })
         var use = body.use
         for callee in callees { if let its = surveyed[callee] { use.formUnion(its) } }
         surveyed[index] = use
@@ -50,7 +52,7 @@ extension Shader.Compiler.Unit {
 
     private mutating func reach(_ key: Shader.Compiler.Key) throws(Shader.Compiler.Error) -> Shader.Compiler.Use {
         if let use = uses[key] { return use }
-        var body = Shader.Compiler.Body(module: module, key: key, numbering: numbering, surveyed: surveyed)
+        var body = Shader.Compiler.Body(module: module, key: key, numbering: numbering, unread: unread, surveyed: surveyed)
         body.entry = entries.contains { $0.index == key.index }
         let function = try body.function()
         var use = body.use
@@ -303,7 +305,7 @@ extension Shader.Compiler.Unit {
             surface = false
             bytes = false
             for key in order where reached.contains(key) {
-                var body = Shader.Compiler.WGSL.Body(module: module, key: key, numbering: numbering, surveyed: surveyed)
+                var body = Shader.Compiler.WGSL.Body(module: module, key: key, numbering: numbering, unread: unread, surveyed: surveyed)
                 body.entry = key.index == entry.index
                 body.atomic = atomic
                 body.stage = entry.draws ? entry.exported : nil

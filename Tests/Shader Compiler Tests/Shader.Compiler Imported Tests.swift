@@ -305,9 +305,65 @@ extension `Shader.Compiler Tests` {
                     """
                 ),
             ] {
-                let made = try `Shader.Compiler Tests`.wgsl(module, name)
-                print("@@BEGIN " + text.replacing("@@", with: "") + "\n" + made + "\n@@END")
+                #expect(try `Shader.Compiler Tests`.wgsl(module, name) == text)
             }
+        }
+
+        static func reading(_ body: [Instruction], calling others: [[Instruction]]) -> Module {
+            var module = `Shader.Compiler Tests`.kernel(
+                importing: [("shader", "load", Self.load), ("shader", "store", Self.store)],
+                [.i32(1), .localGet(0), .call(3), .drop]
+            )
+            module.functions += ([body] + others).map { .init(type: Ordinal(UInt(1)), locals: [], body: $0) }
+            return module
+        }
+
+        @Test
+        func `A buffer's number given for a parameter that nothing reads is zero, however many calls hand it on`() throws {
+            let module = Self.reading(
+                [.localGet(0), .localGet(1), .call(0), .localGet(0), .call(4)],
+                calling: [[.localGet(0), .localGet(1), .call(5)], [.localGet(0)]]
+            )
+            #expect(
+                try `Shader.Compiler Tests`.metal(module, "shader_3") == """
+                    static __attribute__((always_inline)) int shader_3(thread Shader_State & s, device const uint * l0, int l1) {
+                        int t1 = int(l0[uint(l1) >> 2u]);
+                        int t2 = shader_4(s, t1, int(0u));
+                        return t2;
+                    """
+            )
+            #expect(
+                try `Shader.Compiler Tests`.metal(module, "shader_4") == """
+                    static __attribute__((always_inline)) int shader_4(thread Shader_State & s, int l0, int l1) {
+                        int t1 = shader_5(s, l0, int(0u));
+                        return t1;
+                    """
+            )
+            #expect(
+                try `Shader.Compiler Tests`.wgsl(module, "shader_3") == """
+                    fn shader_3(l0: u32, p1: i32) -> i32 {
+                        var l1: i32 = p1;
+                        let t1 = bitcast<i32>(heap[l0 + (bitcast<u32>(l1) >> 2u)]);
+                        let t2 = shader_4(t1, 0i);
+                        return t2;
+                    """
+            )
+        }
+
+        @Test
+        func `A buffer's number stays its pointer while a block runs`() throws {
+            let module = Self.reading(
+                [.localGet(0), .localGet(1), .call(0), .localGet(0), .block(.empty, [.nop]), .call(4)],
+                calling: [[.localGet(0)]]
+            )
+            #expect(!(try `Shader.Compiler Tests`.metal(module, "shader_3")).contains("= l0;"))
+        }
+
+        @Test
+        func `A buffer's number that a function reads as an integer is refused, in both languages`() {
+            let module = Self.reading([.localGet(0), .localGet(1), .call(0), .localGet(0), .call(4)], calling: [[.localGet(0), .localGet(1), .numeric(.i32Add)]])
+            #expect(throws: Shader.Compiler.Error.constant(function: 3)) { try Shader.Compiler.metal(module) }
+            #expect(throws: Shader.Compiler.Error.constant(function: 3)) { try Shader.Compiler.wgsl(module) }
         }
     }
 }
